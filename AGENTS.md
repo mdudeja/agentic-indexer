@@ -165,8 +165,8 @@ Resolution (`core/resolve.ts`) works from current rows only. Import resolution i
 
 ```jsonc
 // MCP client config (e.g. Claude Code .mcp.json)
-// Run `bun run index.ts init --cwd /path/to/workspace` once first: every command needs config.json.
-{ "mcpServers": { "agentic-indexer": { "command": "bun", "args": ["/path/to/agentic_indexer_v2/index.ts", "serve", "--cwd", "/path/to/workspace"] } } }
+// After `bun link` in this repo (puts `agentic-indexer` on PATH), and `agentic-indexer init --cwd /path/to/workspace` once.
+{ "mcpServers": { "agentic-indexer": { "command": "agentic-indexer", "args": ["serve", "--cwd", "/path/to/workspace"] } } }
 ```
 
 `serve` speaks MCP on stdio. Stdout belongs to the protocol, so all logging goes to stderr; never `console.log` in code reachable from `serve`. It also runs the workspace watcher (one leader across processes) and reloads `config.json` on change.
@@ -175,6 +175,7 @@ Resolution (`core/resolve.ts`) works from current rows only. Import resolution i
 
 ```bash
 bun install
+bun link            # `agentic-indexer` on PATH, running this checkout's index.ts (no build step)
 bun run index.ts init --cwd <workspace>       # once per workspace (and after upgrades): config.json + schema
 bun run lint        # tsc --noEmit
 bun run test        # bun test
@@ -194,6 +195,8 @@ bun run index.ts doctor --cwd ../../ECN/unHussle --v1-db ../../ECN/unHussle/.age
 ```
 
 v2 keeps its files (`config.json`, `config.schema.json`, `index.db`, `logs/`) in `<workspace>/.agentic/indexer/`, apart from v1's files in `.agentic/`. `IDXR_DATA_DIR` moves them anywhere else. Environment variables are documented in `.env.template`.
+
+Install and environment: there is no build. `index.ts` is executable with the shebang `#!/usr/bin/env -S bun --no-env-file`, and `package.json`'s `bin` points at it, so `bun link` exposes the live source as `agentic-indexer`. At startup the CLI loads the per-user env file (`~/.config/agentic-indexer/.env`, or `$XDG_CONFIG_HOME/...`, or `IDXR_ENV_FILE`; `src/config/userEnv.ts`). Variables already set win, and a workspace's `.env` is never read. Read environment variables when they are used, not at module load, or the user file cannot affect them.
 
 Config: `init` writes `config.json` with every setting and `"$schema": "./config.schema.json"`, generated from `ConfigSchema`. Every other command (except `--help`/`--version`) refuses to run without it. Re-running `init` keeps the user's values, adds new settings with their defaults and drops ones the schema no longer has. When you add or change a setting, give it a `.describe()`: that text is what editors show from the schema. Records (`addons.lsp.servers`) are taken whole from the user's file, never merged with the defaults.
 
@@ -217,7 +220,7 @@ Config: `init` writes `config.json` with every setting and `"$schema": "./config
 3. **Early returns.** Write `if (!cond) return` and continue, rather than nesting the body under `if (cond)`.
 4. **Don't repeat code.** Look for existing code before writing new code, and refactor shared logic into one place. The lookup should happen in this order - language features, existing code in this repo or dependencies, and only then write new code.
 5. **Paths.** Store and return paths relative to the workspace, using `/` as the separator. Resolve them through the helpers in `src/utils/paths.ts`.
-6. **Configuration and secrets.** Read settings from config or `process.env` (`IDXR_*` variables, documented in `.env.template`). API keys come from the environment only and are never written to the config file.
+6. **Configuration and secrets.** Read settings from config or `process.env` (`IDXR_*` variables, documented in `.env.template`). API keys come from the environment only (the shell, or the per-user env file) and are never written to the config file or kept in a repository.
 7. **Tests with every change.** Add or update tests in the same change. Correctness changes to indexing or resolution must also keep `doctor` at its targets on unHussle (see *Verification* in the plan).
 8. **Before finishing:** run `bun run lint` and `bun run test`, and report any failure with its output.
 9. **Formatting:** Prettier with single quotes, no semicolons and trailing commas (`.prettierrc`). Strict TypeScript (`tsconfig.json`). Keep existing doc comments when you edit code.

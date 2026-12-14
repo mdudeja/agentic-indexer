@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 import { parseArgs } from 'node:util'
 import { doctorCommand } from 'src/cli/doctor'
 import { enrichCommand } from 'src/cli/enrichCommand'
@@ -9,7 +9,8 @@ import { serveCommand } from 'src/cli/serveCommand'
 import { toolCommand, toolUsage } from 'src/cli/toolCommand'
 import { watchCommand } from 'src/cli/watchCommand'
 import { TOOLS } from 'src/tools'
-import { logError } from 'src/utils/logger'
+import { loadUserEnv } from 'src/config/userEnv'
+import { logError, parseLogLevel, setLogLevel } from 'src/utils/logger'
 import { version } from './package.json'
 
 const USAGE = `Usage: agentic-indexer <command> [options]
@@ -48,6 +49,8 @@ enrich options:
 
 /** Dispatches to a command; returns the exit code. */
 async function main(argv: string[]): Promise<number> {
+  await loadUserEnv()
+  setLogLevel(parseLogLevel(process.env.IDXR_LOG_LEVEL))
   const [command, ...rest] = argv
   if (command === '-v' || command === '--version') {
     console.log(`agentic-indexer ${version}`)
