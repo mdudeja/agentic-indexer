@@ -58,9 +58,14 @@ export const DEFAULT_LSP_SERVERS: Record<string, LspServerConfig> = {
 
 const LspServerSchema = z
   .object({
-    command: z.array(z.string()).min(1),
-    /** Sent as `initializationOptions`. */
-    initialization_options: z.record(z.string(), z.unknown()).optional(),
+    command: z
+      .array(z.string())
+      .min(1)
+      .describe('Server command and arguments, e.g. ["gopls"]'),
+    initialization_options: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe('Sent to the server as `initializationOptions`'),
   })
   .strict()
 
@@ -68,68 +73,116 @@ export type LspServerConfig = z.infer<typeof LspServerSchema>
 
 const LspSchema = z
   .object({
-    enabled: z.boolean().default(false),
-    /** Pack id → server command. Replaces the defaults entirely when given. */
-    servers: z.record(z.string(), LspServerSchema).default(DEFAULT_LSP_SERVERS),
-    /** Longest wait for one request, including the server's initial project load. */
-    request_timeout_ms: z.number().int().positive().default(30_000),
-    /** A server unused for this long is shut down. */
+    enabled: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Allow `precise` answers from language servers (`references`, `read`)',
+      ),
+    servers: z
+      .record(z.string(), LspServerSchema)
+      .default(DEFAULT_LSP_SERVERS)
+      .describe(
+        'Language pack id → server. Packs with the same server share one process. The defaults build and download nothing (no rust-analyzer build scripts, proc macros or cargo check; no TypeScript typings acquisition)',
+      ),
+    request_timeout_ms: z
+      .number()
+      .int()
+      .positive()
+      .default(30_000)
+      .describe(
+        "Longest wait for one request, including the server's initial project load",
+      ),
     idle_shutdown_ms: z
       .number()
       .int()
       .positive()
-      .default(10 * 60_000),
+      .default(10 * 60_000)
+      .describe('A server unused for this long is shut down'),
   })
   .strict()
 
+const keyEnvDescription =
+  "Name of the environment variable holding the API key (never the key itself). Default: the preset's. Required only for the preset's own endpoint"
+
 const SummariesSchema = z
   .object({
-    enabled: z.boolean().default(false),
-    /**
-     * Provider preset (request format, endpoint, model, key variable): `anthropic` (Claude's
-     * Messages API), or `openai`, `gemini` and `ollama` (Chat Completions). `base_url`,
-     * `model` and `api_key_env` override the preset; `openai` with a `base_url` also covers
-     * OpenRouter and local servers.
-     */
+    enabled: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Generate one-line summaries for undocumented declarations in the background',
+      ),
     provider: z
       .enum(['anthropic', 'openai', 'gemini', 'ollama'])
-      .default('anthropic'),
-    /** Endpoint; default: the preset's. */
-    base_url: z.string().url().optional(),
-    model: z.string().optional(),
-    /** Name of the environment variable holding the key (never the key itself); default: the preset's (none for ollama). Required only for the preset's own endpoint. */
-    api_key_env: z.string().optional(),
-    /** Insert summaries into the source as doc comments (source becomes the store). */
-    write_to_source: z.boolean().default(false),
-    /** Unexported declarations shorter than this are not summarised. */
-    min_lines: z.number().int().positive().default(5),
-    concurrency: z.number().int().positive().max(32).default(4),
-    /** Globs excluded from summarising, on top of test and generated files. */
-    exclude_patterns: z.array(z.string()).default([]),
+      .default('anthropic')
+      .describe(
+        "Preset (request format, endpoint, model, key variable): anthropic (Claude's Messages API), or openai, gemini and ollama (Chat Completions). openai with a base_url also covers OpenRouter and local servers",
+      ),
+    base_url: z
+      .string()
+      .url()
+      .optional()
+      .describe("API endpoint. Default: the preset's"),
+    model: z.string().optional().describe("Model name. Default: the preset's"),
+    api_key_env: z.string().optional().describe(keyEnvDescription),
+    write_to_source: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Also insert summaries into the source as doc comments (the source becomes the store)',
+      ),
+    min_lines: z
+      .number()
+      .int()
+      .positive()
+      .default(5)
+      .describe('Unexported declarations shorter than this are not summarised'),
+    concurrency: z
+      .number()
+      .int()
+      .positive()
+      .max(32)
+      .default(4)
+      .describe('Model calls in flight at once'),
+    exclude_patterns: z
+      .array(z.string())
+      .default([])
+      .describe('Globs never summarised, on top of test and generated files'),
   })
   .strict()
 
 const EmbeddingsSchema = z
   .object({
-    enabled: z.boolean().default(false),
-    /**
-     * Preset (endpoint, model, key variable), each vendor's cheapest embedding model:
-     * `ollama` (local, no key), `openai`, `gemini`, `voyage`. All speak OpenAI's
-     * `/embeddings` format, so `base_url` can also point at any compatible server.
-     */
+    enabled: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Embed declarations in the background, for `search` mode "semantic"',
+      ),
     provider: z
       .enum(['ollama', 'openai', 'gemini', 'voyage'])
-      .default('ollama'),
-    /** Endpoint; default: the preset's. */
-    base_url: z.string().url().optional(),
-    model: z.string().optional(),
-    /** Name of the environment variable holding the key; default: the preset's (none for ollama). Required only for the preset's own endpoint. */
-    api_key_env: z.string().optional(),
-    batch_size: z.number().int().positive().max(512).default(32),
+      .default('ollama')
+      .describe(
+        "Preset with each vendor's cheapest embedding model: ollama (local, no key), openai, gemini, voyage. All use OpenAI's /embeddings format, so base_url can point at any compatible server",
+      ),
+    base_url: z
+      .string()
+      .url()
+      .optional()
+      .describe("API endpoint. Default: the preset's"),
+    model: z.string().optional().describe("Model name. Default: the preset's"),
+    api_key_env: z.string().optional().describe(keyEnvDescription),
+    batch_size: z
+      .number()
+      .int()
+      .positive()
+      .max(512)
+      .default(32)
+      .describe('Texts per embedding request'),
   })
   .strict()
 
-/** Optional enrichment, off by default; core indexing never waits for it. */
 const AddonsSchema = z
   .object({
     lsp: LspSchema.prefault({}),
@@ -145,11 +198,30 @@ export type EmbeddingsConfig = z.infer<typeof EmbeddingsSchema>
 /** Default size limit for indexed files. Larger files are recorded as skipped. */
 export const DEFAULT_MAX_FILE_BYTES = 1024 * 1024
 
-/** Schema of the workspace config file (`<agentic dir>/indexer/config.json`). Unknown keys are rejected so typos fail loudly. */
+/**
+ * Schema of the workspace config file (`<data dir>/config.json`, written by `init`). Unknown
+ * keys are rejected so typos fail loudly. Descriptions go into the generated JSON Schema.
+ */
 export const ConfigSchema = z
   .object({
-    ignore_patterns: z.array(z.string()).default(DEFAULT_IGNORE_PATTERNS),
-    max_file_bytes: z.number().int().positive().default(DEFAULT_MAX_FILE_BYTES),
+    $schema: z
+      .string()
+      .optional()
+      .describe(
+        'JSON Schema of this file (written by `init`), for editor completion',
+      ),
+    ignore_patterns: z
+      .array(z.string())
+      .default(DEFAULT_IGNORE_PATTERNS)
+      .describe('Paths never indexed (gitignore syntax), on top of .gitignore'),
+    max_file_bytes: z
+      .number()
+      .int()
+      .positive()
+      .default(DEFAULT_MAX_FILE_BYTES)
+      .describe(
+        'Larger files are recorded as skipped. Changing it rebuilds the index',
+      ),
     test_file_patterns: z
       .array(z.string())
       .default([
@@ -157,14 +229,29 @@ export const ConfigSchema = z
         '**/__tests__/**',
         'tests/**',
         '**/*_test.go',
-      ]),
+      ])
+      .describe(
+        'Globs for test files (impact analysis, map roles; never summarised)',
+      ),
     entry_point_patterns: z
       .array(z.string())
-      .default(['**/index.*', '**/main.*', '**/app.*', '**/lib.rs']),
-    /** Generated code: still indexed and linked, but ranked after hand-written code and tagged in answers. */
-    generated_patterns: z.array(z.string()).default(DEFAULT_GENERATED_PATTERNS),
-    debug_logs: z.boolean().default(false),
-    addons: AddonsSchema.prefault({}),
+      .default(['**/index.*', '**/main.*', '**/app.*', '**/lib.rs'])
+      .describe(
+        'Globs for entry points (map; their exports are not reported as dead code)',
+      ),
+    generated_patterns: z
+      .array(z.string())
+      .default(DEFAULT_GENERATED_PATTERNS)
+      .describe(
+        'Globs for generated code: indexed and linked, but ranked after hand-written code and tagged "(generated)"',
+      ),
+    debug_logs: z
+      .boolean()
+      .default(false)
+      .describe('Write debug logs to <data dir>/logs/indexer.log'),
+    addons: AddonsSchema.prefault({}).describe(
+      'Optional enrichment, off by default; indexing never waits for it',
+    ),
   })
   .strict()
 

@@ -50,11 +50,14 @@ export function parseConfig(content: string, sourcePath: string): Config {
   )
 }
 
-/** Loads the config file of a workspace, or the defaults when there is none. */
+/** Loads the config file of a workspace. Throws a ConfigError naming `init` when there is none. */
 export async function loadConfig(root: string): Promise<Config> {
   const path = configPathFor(root)
   const file = Bun.file(path)
-  if (!(await file.exists())) return ConfigSchema.parse({})
+  if (!(await file.exists()))
+    throw new ConfigError(
+      `No config at ${path}. Run \`agentic-indexer init --cwd ${root}\` first.`,
+    )
   return parseConfig(await file.text(), path)
 }
 

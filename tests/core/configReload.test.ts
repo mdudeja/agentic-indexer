@@ -39,6 +39,7 @@ describe('config changes', () => {
   test('a storage setting change reopens and rebuilds the store; an unchanged file does nothing', async () => {
     t = await createTempIndex({ 'a.ts': 'function a() {}\n' })
     await ensureFresh(t.ctx, 'repo')
+    await writeConfig(t, {})
     expect(await reloadConfig(t.ctx)).toBe('unchanged')
     await writeConfig(t, { max_file_bytes: 5 })
     expect(await reloadConfig(t.ctx)).toBe('rebuilt')

@@ -4,16 +4,17 @@ import { join } from 'node:path'
 import { ConfigSchema, type Config } from 'src/config/schema'
 import type { Workspace } from 'src/config/workspace'
 import { resolveRoot } from 'src/utils/paths'
+import { initWorkspace } from 'src/config/init'
 
 export type TempWorkspace = Workspace & {
   write(path: string, content: string | Uint8Array): Promise<void>
   cleanup(): Promise<void>
 }
 
-/** Creates a temporary workspace containing `files`, optionally as a git repository. */
+/** Creates a temporary workspace containing `files`, optionally as a git repository and initialised (`init`). */
 export async function createTempWorkspace(
   files: Record<string, string | Uint8Array>,
-  options: { git?: boolean; config?: Partial<Config> } = {},
+  options: { git?: boolean; config?: Partial<Config>; init?: boolean } = {},
 ): Promise<TempWorkspace> {
   const root = resolveRoot(await mkdtemp(join(tmpdir(), 'idxr-test-')))
   const write = async (path: string, content: string | Uint8Array) => {
@@ -22,6 +23,8 @@ export async function createTempWorkspace(
   for (const [path, content] of Object.entries(files))
     await write(path, content)
   if (options.git) await git(root, 'init', '--quiet')
+  // For tests that run the CLI, which refuses to work on a workspace without `init`.
+  if (options.init) await initWorkspace(root)
   return {
     root,
     dataDir: join(root, '.agentic', 'indexer'),

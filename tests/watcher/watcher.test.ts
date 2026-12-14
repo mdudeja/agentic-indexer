@@ -100,7 +100,7 @@ describe('watch command across processes', () => {
   test('three processes elect one leader, survive a killed leader, and never hit "database is locked"', async () => {
     const files: Record<string, string> = {}
     for (let i = 0; i < 50; i++) files[`src/f${i}.ts`] = `function f${i}() {}\n`
-    t = await createTempIndex(files, { git: true })
+    t = await createTempIndex(files, { git: true, init: true })
     const entry = join(import.meta.dir, '..', '..', 'index.ts')
     const procs = [0, 1, 2].map(() => {
       const proc = Bun.spawn(['bun', entry, 'watch', '--cwd', t!.root], {

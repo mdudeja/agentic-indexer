@@ -22,6 +22,7 @@ export async function createTempIndex(
     git?: boolean
     config?: Partial<Config>
     extractor?: Extractor
+    init?: boolean
   } = {},
 ): Promise<TempIndex> {
   const ws = await createTempWorkspace(files, options)

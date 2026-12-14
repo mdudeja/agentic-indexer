@@ -58,10 +58,36 @@ describe('cli', () => {
     expect(bad.stderr.trim()).toBe('Expected a positive integer, got "x".')
   })
 
+  test('commands refuse to run before init; init writes the config and its schema', async () => {
+    ws = await createTempWorkspace({ 'a.md': 'a\n' })
+    for (const args of [['index'], ['serve'], ['search', 'x']]) {
+      const refused = await cli(...args, '--cwd', ws.root)
+      expect(refused.exitCode).toBe(1)
+      expect(refused.stderr.trim()).toBe(
+        `No config at ${ws.root}/.agentic/indexer/config.json. Run \`agentic-indexer init --cwd ${ws.root}\` first.`,
+      )
+    }
+    expect((await cli('search', '--help')).exitCode).toBe(0)
+    const init = await cli('init', '--cwd', ws.root)
+    expect(init.stdout).toContain('Created')
+    const config = await Bun.file(
+      join(ws.root, '.agentic/indexer/config.json'),
+    ).json()
+    expect(config.$schema).toBe('./config.schema.json')
+    expect(config.addons.summaries.enabled).toBe(false)
+    const schema = await Bun.file(
+      join(ws.root, '.agentic/indexer/config.schema.json'),
+    ).json()
+    expect(schema.properties.max_file_bytes.description).toContain(
+      'rebuilds the index',
+    )
+    expect((await cli('index', '--cwd', ws.root)).exitCode).toBe(0)
+  })
+
   test('index builds the v2 index and doctor passes on it', async () => {
     ws = await createTempWorkspace(
       { 'README.md': '# hi\n', 'logo.png': new Uint8Array([0, 1]) },
-      { git: true },
+      { git: true, init: true },
     )
     const indexed = await cli('index', '--cwd', ws.root, '--json')
     expect(indexed.exitCode).toBe(0)
@@ -78,10 +104,11 @@ describe('cli', () => {
     ws = await createTempWorkspace({ 'a.md': 'a\n' })
     const dataDir = join(ws.root, '..', `${basename(ws.root)}-data`)
     try {
-      const { exitCode } = await cli('index', '--cwd', ws.root, {
-        IDXR_DATA_DIR: dataDir,
-      })
+      const env = { IDXR_DATA_DIR: dataDir }
+      expect((await cli('init', '--cwd', ws.root, env)).exitCode).toBe(0)
+      const { exitCode } = await cli('index', '--cwd', ws.root, env)
       expect(exitCode).toBe(0)
+      expect(await Bun.file(join(dataDir, 'config.json')).exists()).toBe(true)
       expect(await Bun.file(join(dataDir, 'index.db')).exists()).toBe(true)
       expect(await Bun.file(join(ws.root, '.agentic')).exists()).toBe(false)
     } finally {
@@ -92,7 +119,7 @@ describe('cli', () => {
   test('concurrent index runs on one workspace never hit "database is locked"', async () => {
     const files: Record<string, string> = {}
     for (let i = 0; i < 300; i++) files[`f${i}.md`] = `file ${i}\n`
-    ws = await createTempWorkspace(files, { git: true })
+    ws = await createTempWorkspace(files, { git: true, init: true })
     const runs = await Promise.all(
       [0, 1, 2].map(() => cli('index', '--cwd', ws!.root)),
     )
@@ -103,7 +130,7 @@ describe('cli', () => {
   })
 
   test('every tool runs from the CLI with the same output as the shared implementation', async () => {
-    ws = await createTempWorkspace(SAMPLE_FILES, { git: true })
+    ws = await createTempWorkspace(SAMPLE_FILES, { git: true, init: true })
     const cli1 = await cli(
       'search',
       'add',

@@ -4,6 +4,7 @@ import { doctorCommand } from 'src/cli/doctor'
 import { enrichCommand } from 'src/cli/enrichCommand'
 import { isUserFacingError, UsageError } from 'src/cli/errors'
 import { indexCommand } from 'src/cli/indexCommand'
+import { initCommand } from 'src/cli/initCommand'
 import { serveCommand } from 'src/cli/serveCommand'
 import { toolCommand, toolUsage } from 'src/cli/toolCommand'
 import { watchCommand } from 'src/cli/watchCommand'
@@ -12,6 +13,10 @@ import { logError } from 'src/utils/logger'
 import { version } from './package.json'
 
 const USAGE = `Usage: agentic-indexer <command> [options]
+
+Setup:
+  init              Create the data directory and config.json (with its JSON Schema); run it
+                    first. Run it again after upgrading: your settings are kept, new ones added
 
 Server and index:
   serve             Serve the tools over MCP (stdio), with the workspace watcher
@@ -79,6 +84,8 @@ async function main(argv: string[]): Promise<number> {
   })
   const cwd = values.cwd ?? process.cwd()
   switch (command) {
+    case 'init':
+      return initCommand({ cwd })
     case 'serve':
       return serveCommand({ cwd })
     case 'index':

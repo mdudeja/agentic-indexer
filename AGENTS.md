@@ -77,7 +77,8 @@ src/
                atomically; pid + heartbeat liveness)
   cli/         commands (serve, index, watch, doctor, enrich), toolCommand (any tool from the CLI,
                flags from its schema), session (watcher + config reload), errors
-  config/      zod schema and loader; `Workspace` = { root, dataDir, config }
+  config/      zod schema (with descriptions) and loader; `Workspace` = { root, dataDir, config };
+               init.ts: `init` (config.json + generated config.schema.json, merge on re-run)
   utils/       logger, paths, fs, async helpers
 tests/         bun tests mirroring src/. helpers/: tempWorkspace (throwaway workspaces,
                optionally git repos), tempIndex (+ open store, fake extractor, `age()`
@@ -164,6 +165,7 @@ Resolution (`core/resolve.ts`) works from current rows only. Import resolution i
 
 ```jsonc
 // MCP client config (e.g. Claude Code .mcp.json)
+// Run `bun run index.ts init --cwd /path/to/workspace` once first: every command needs config.json.
 { "mcpServers": { "agentic-indexer": { "command": "bun", "args": ["/path/to/agentic_indexer_v2/index.ts", "serve", "--cwd", "/path/to/workspace"] } } }
 ```
 
@@ -173,6 +175,7 @@ Resolution (`core/resolve.ts`) works from current rows only. Import resolution i
 
 ```bash
 bun install
+bun run index.ts init --cwd <workspace>       # once per workspace (and after upgrades): config.json + schema
 bun run lint        # tsc --noEmit
 bun run test        # bun test
 bun run format      # prettier --write .
@@ -184,12 +187,15 @@ bun run index.ts doctor --cwd <workspace>     # refresh, then check the v2 index
 bun run index.ts enrich --dry-run --cwd <ws>  # count model calls for summaries/embeddings
 
 # unHussle must not be written to: keep the v2 index outside it.
+IDXR_DATA_DIR=/tmp/unhussle-v2 bun run index.ts init --cwd ../../ECN/unHussle
 IDXR_DATA_DIR=/tmp/unhussle-v2 bun run index.ts doctor --cwd ../../ECN/unHussle
 # v1 baseline (read-only):
 bun run index.ts doctor --cwd ../../ECN/unHussle --v1-db ../../ECN/unHussle/.agentic/index/symbols.db
 ```
 
-v2 keeps its files (`config.json`, `index.db`, `logs/`) in `<workspace>/.agentic/indexer/`, apart from v1's files in `.agentic/`. `IDXR_DATA_DIR` moves them anywhere else. Environment variables are documented in `.env.template`.
+v2 keeps its files (`config.json`, `config.schema.json`, `index.db`, `logs/`) in `<workspace>/.agentic/indexer/`, apart from v1's files in `.agentic/`. `IDXR_DATA_DIR` moves them anywhere else. Environment variables are documented in `.env.template`.
+
+Config: `init` writes `config.json` with every setting and `"$schema": "./config.schema.json"`, generated from `ConfigSchema`. Every other command (except `--help`/`--version`) refuses to run without it. Re-running `init` keeps the user's values, adds new settings with their defaults and drops ones the schema no longer has. When you add or change a setting, give it a `.describe()`: that text is what editors show from the schema. Records (`addons.lsp.servers`) are taken whole from the user's file, never merged with the defaults.
 
 ### Doctor
 

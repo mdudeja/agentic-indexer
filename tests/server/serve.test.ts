@@ -24,7 +24,7 @@ const textOf = (result: Record<string, unknown>) =>
 
 describe('serve over stdio', () => {
   test('answers tool calls, reflects edits, and exits when the client closes', async () => {
-    ws = await createTempWorkspace(SAMPLE_FILES, { git: true })
+    ws = await createTempWorkspace(SAMPLE_FILES, { git: true, init: true })
     const transport = new StdioClientTransport({
       command: 'bun',
       args: [ENTRY, 'serve', '--cwd', ws.root],
