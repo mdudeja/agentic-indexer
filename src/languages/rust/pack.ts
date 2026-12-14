@@ -138,6 +138,7 @@ export const rustPack: LanguagePack = {
   grammar: 'rust',
   queries: [rust],
   docstringStyle: 'preceding-comment',
+  docComment: { style: 'line', prefix: '///' },
   localScopes: ['block', 'closure_expression'],
   ignoreRefsIn: ['use_declaration'],
   ownerOf,

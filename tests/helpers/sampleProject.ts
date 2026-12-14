@@ -1,3 +1,4 @@
+import type { Config } from 'src/config/schema'
 import { createToolContext, type ToolContext } from 'src/tools'
 import { defaultRegistry } from 'src/languages'
 import { ensureFresh } from 'src/core/freshness'
@@ -78,11 +79,21 @@ export type SampleProject = TempIndex & { tc: ToolContext }
 /** The sample project, indexed with the real language packs. */
 export async function createSampleProject(
   files: Record<string, string> = SAMPLE_FILES,
+  options: { config?: Partial<Config> } = {},
 ): Promise<SampleProject> {
   const index = await createTempIndex(files, {
     git: true,
     extractor: defaultRegistry(),
+    config: options.config,
   })
   await ensureFresh(index.ctx, 'repo')
-  return { ...index, tc: createToolContext(index.ctx) }
+  const tc = createToolContext(index.ctx)
+  return {
+    ...index,
+    tc,
+    cleanup: async () => {
+      await tc.addons.stop()
+      await index.cleanup()
+    },
+  }
 }

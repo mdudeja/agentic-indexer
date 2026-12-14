@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { ConfigSchema } from 'src/config/schema'
-import { isGeneratedPath } from 'src/core/generated'
+import { isGeneratedPath } from 'src/core/pathClasses'
 import { runTool } from 'src/tools'
 import { mapTool } from 'src/tools/map'
 import { outlineTool } from 'src/tools/outline'

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { DEFAULT_MAX_FILE_BYTES } from 'src/config/schema'
+import { DEFAULT_LSP_SERVERS, DEFAULT_MAX_FILE_BYTES } from 'src/config/schema'
 import {
   ConfigError,
   configPathFor,
@@ -44,5 +44,32 @@ describe('config', () => {
       /max_file_bytes/,
     )
     expect(() => parseConfig('{', 'c.json')).toThrow(/not valid JSON/)
+  })
+
+  test('add-ons are off by default; a partial addons block keeps the other defaults', () => {
+    const defaults = parseConfig('{}', 'c.json').addons
+    expect(defaults.lsp.enabled).toBe(false)
+    expect(defaults.summaries.enabled).toBe(false)
+    expect(defaults.embeddings.enabled).toBe(false)
+    expect(defaults.lsp.servers).toEqual(DEFAULT_LSP_SERVERS)
+    const partial = parseConfig(
+      '{"addons": {"summaries": {"enabled": true}}}',
+      'c.json',
+    ).addons
+    expect(partial.summaries).toMatchObject({
+      enabled: true,
+      provider: 'anthropic',
+      write_to_source: false,
+    })
+    expect(partial.embeddings.enabled).toBe(false)
+    // The default servers build and download nothing.
+    expect(DEFAULT_LSP_SERVERS.rust!.initialization_options).toMatchObject({
+      cargo: { buildScripts: { enable: false } },
+      procMacro: { enable: false },
+    })
+    // Keys never come from the config file.
+    expect(() =>
+      parseConfig('{"addons": {"summaries": {"api_key": "x"}}}', 'c.json'),
+    ).toThrow(/api_key/)
   })
 })

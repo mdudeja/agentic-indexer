@@ -64,6 +64,7 @@ export const goPack: LanguagePack = {
   grammar: 'go',
   queries: [go],
   docstringStyle: 'preceding-comment',
+  docComment: { style: 'line', prefix: '//' },
   /** Doc comments sit above `const`/`var`/`type` (or above a spec inside a grouped block). */
   declarationWrappers: [
     'const_declaration',
@@ -72,7 +73,13 @@ export const goPack: LanguagePack = {
   ],
   localScopes: ['block', 'func_literal'],
   ignoreRefsIn: ['import_declaration'],
-  /** Same-package files need no import, so capitalised names used bare are kept as reads. */
+  /** Bare names not bound in the function are package-level, possibly in a sibling file. */
+  freeReadScopes: [
+    'function_declaration',
+    'method_declaration',
+    'func_literal',
+  ],
+  /** Capitalised members are kept when used as values (`deps.Store.Changed`). */
   keepRead: isCapitalised,
   ownerOf,
   packageScope: 'directory',

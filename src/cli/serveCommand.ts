@@ -25,6 +25,7 @@ export async function serveCommand(options: { cwd: string }): Promise<number> {
   await closed
   await server.close().catch(() => {})
   await session.stop()
+  await tc.addons.stop()
   ctx.store.close()
   return 0
 }

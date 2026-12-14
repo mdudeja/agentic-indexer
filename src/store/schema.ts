@@ -5,7 +5,7 @@ import { col, table, type RowOf } from './table'
  * extractor version or the index settings change, the index tables are dropped and rebuilt.
  * Bump `SCHEMA_VERSION` whenever a table below changes.
  */
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 // ---------------------------------------------------------------------------------------------
 // Persistent tables: survive index rebuilds.
@@ -38,7 +38,40 @@ export const watcher = table(
   { constraints: ['CHECK (id = 1)'] },
 )
 
-export const PERSISTENT_TABLES = [meta, toolUsage, watcher]
+export type SummaryOutcome = 'ok' | 'skip' | 'rejected'
+
+/**
+ * Generated summaries, keyed by the hash of the declaration's text (`symbols.content_hash`),
+ * so a rebuild or an unrelated edit never pays for regeneration.
+ */
+export const summaries = table('summaries', {
+  contentHash: col.textKey('content_hash'),
+  /** Null when the model answered SKIP or its output was rejected. */
+  summary: col.nullableText('summary'),
+  outcome: col.text<SummaryOutcome>('outcome'),
+  model: col.text('model'),
+  createdAt: col.int('created_at'),
+})
+
+/** Embedding vectors (normalised float32), keyed by the hash of the embedded text and the model. */
+export const embeddings = table(
+  'embeddings',
+  {
+    textHash: col.text('text_hash'),
+    model: col.text('model'),
+    vector: col.blob('vector'),
+    createdAt: col.int('created_at'),
+  },
+  { constraints: ['PRIMARY KEY (text_hash, model)'] },
+)
+
+export const PERSISTENT_TABLES = [
+  meta,
+  toolUsage,
+  watcher,
+  summaries,
+  embeddings,
+]
 
 // ---------------------------------------------------------------------------------------------
 // Index tables: per-file facts, dropped and rebuilt on a version change.
@@ -74,10 +107,13 @@ export const symbols = table(
     signature: col.nullableText('signature'),
     docstring: col.nullableText('docstring'),
     exported: col.bool('exported'),
+    /** Hash of the declaration's text: the key for generated summaries. */
+    contentHash: col.text('content_hash'),
   },
   {
     indexes: [
       ['symbols_file', 'file_path'],
+      ['symbols_content', 'content_hash'],
       ['symbols_name', 'name'],
       ['symbols_qualified', 'qualified_name'],
     ],
@@ -164,6 +200,8 @@ export type SymbolRow = RowOf<typeof symbols>
 export type RefRow = RowOf<typeof refs>
 export type ImportRow = RowOf<typeof imports>
 export type DirtyMark = RowOf<typeof dirty>
+export type SummaryRow = RowOf<typeof summaries>
+export type EmbeddingRow = RowOf<typeof embeddings>
 
 /** Extracted facts for one file, before they get a file path and ids. */
 export type SymbolFact = Omit<SymbolRow, 'id' | 'filePath'>

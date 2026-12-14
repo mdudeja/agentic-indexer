@@ -17,6 +17,7 @@ Done:
 - Phase 2: store, `indexFile`, `ensureFresh`, watcher leader, `index`/`watch` commands, `doctor` on the v2 store.
 - Phase 3: generic extractor, language packs (JS, JSX, TS, TSX, Python, Go, Rust + 22 baseline languages), import resolvers, conformance suite.
 - Phase 4: query-time resolution (`core/resolve.ts`), the seven tools, MCP server and `serve`, CLI parity, config reloading.
+- Phase 5: add-ons (LSP on demand, summaries, embeddings, background enrichment, `enrich`) and the `analyze` tool.
 
 ### v1 is a read-only reference
 
@@ -50,6 +51,7 @@ src/
                indexFile.ts   read + classify + extract + atomic replace for one file
                extract.ts     generic extractor: query captures -> symbols, refs, imports
                resolve.ts     query-time resolution: symbols, imports, usages, call graph
+               pathClasses.ts generated / test / entry-point paths from config globs
                textSearch.ts  live text/regex search on disk (ripgrep or in-process)
                doctor/        index correctness checks (the regression gate):
                               IndexReader interface, regex oracles, checks, v1 reader
@@ -61,12 +63,19 @@ src/
   store/       table.ts (table helper), schema.ts, fts.ts, IndexStore.ts (file-scoped writes,
                read queries, dirty marks, watcher leadership)
   tools/       tool.ts (ToolDefinition, runTool: freshness, footer, usage), format.ts,
-               search, outline, read, references, graph, map, status; index.ts lists TOOLS
+               search, outline, read, references, graph, map, analyze, status; index.ts lists TOOLS
   server/      createMcpServer: registers TOOLS over MCP, SERVER_INSTRUCTIONS
-  addons/      lsp/, summaries/, embeddings/ (optional, off by default)
+  addons/      optional, off by default (`addons` in config). index.ts: Addons on the tool context.
+               lsp/         LspClient (stdio JSON-RPC, event-driven readiness), LspManager
+                            (lazy servers per command, sync with freshness, idle shutdown)
+               http.ts      postJson with retries (429/5xx, Retry-After), API key lookup
+               summaries/   providers (presets → one loader, anthropic or openai format), prompt +
+                            sanitizer, eligibility, job, writeBack (doc comments into source)
+               embeddings/  providers (presets → OpenAI-compatible /embeddings), job, semantic search
+               enrich.ts    runEnrichment (summaries, then embeddings), BackgroundEnricher
   watcher/     marks files dirty; one leader per workspace (a row in the store, claimed
                atomically; pid + heartbeat liveness)
-  cli/         commands (serve, index, watch, doctor), toolCommand (any tool from the CLI,
+  cli/         commands (serve, index, watch, doctor, enrich), toolCommand (any tool from the CLI,
                flags from its schema), session (watcher + config reload), errors
   config/      zod schema and loader; `Workspace` = { root, dataDir, config }
   utils/       logger, paths, fs, async helpers
@@ -100,6 +109,7 @@ A pack is data first: query files plus a `LanguagePack` object (`src/languages/t
    - `@import.source` + `@import.name`/`@import.alias`/`@import.default`/`@import.namespace`/`@import.wildcard`: one row per binding. Write one pattern per binding shape, so each specifier is its own match.
    - `@reexport.source` + `@reexport.name`/`@reexport.alias`/`@reexport.namespace`; no name means `export *`.
    - `@export.name`: a local name exported elsewhere in the file.
+   - `@local.name`: a name bound locally (parameter, `x := ...`). It is never a ref. In packs with `freeReadScopes` (Go: functions), a bare `read` that no enclosing scope binds is kept as a package-level name, possibly declared in a sibling file.
    - When two patterns capture the same name node, the **earlier pattern wins**. Put specific patterns (methods) before general ones (functions).
    - Every node type must exist in the grammar, or the query fails to compile and every file of that language becomes a `parse_error`.
    - Don't rely on upstream `tags.scm` for first-class languages: it is thin and has no import or export captures.
@@ -132,8 +142,21 @@ Response conventions:
 - A trust footer (after `---`) appears only when something is degraded: pending files, parse errors.
 - When a name is ambiguous, answer for the best-ranked symbol and list the others; never return an ambiguity error.
 - Linked and unlinked results are labelled differently (`imported` vs `name-only`, text mentions). Never present a name match as a resolved link.
-- Generated code (`generated_patterns`, `src/core/generated.ts`) is indexed and linked like any other code, but ranked after hand-written code (`handWrittenFirst`) and tagged `(generated)` (`describe(tc, symbol)`, `isGenerated(tc, path)`). New tools that list or rank code must do the same.
+- Generated code (`generated_patterns`, `src/core/pathClasses.ts`) is indexed and linked like any other code, but ranked after hand-written code (`handWrittenFirst`) and tagged `(generated)` (`describe(tc, symbol)`, `isGenerated(tc, path)`). New tools that list or rank code must do the same.
 - Update `SERVER_INSTRUCTIONS` in `src/server/index.ts` whenever you add a tool or change what one is for.
+- Add-on answers degrade visibly: when a server, provider or the embeddings are unavailable, answer from the index and add a footer note saying why (`LspAnswer`, `SemanticResult`). Never fail the tool.
+
+### Add-ons
+
+- Everything in `src/addons/` is off by default and enabled under `addons` in `config.json`. Tools reach add-ons through `tc.addons`; background jobs run from `BackgroundEnricher` (watcher leader only) or `enrich`.
+- Generated data that costs money is stored in persistent tables keyed by content, never in index tables: `summaries` by `symbols.content_hash`, `embeddings` by the hash of the embedded text and the model. A rebuild must never cause regeneration.
+- Long jobs report progress through a `ProgressListener` (`addons/progress.ts`): start with the total, one step per call or batch, and retry waits (`RetryOptions.onRetry`). `enrich` renders it on stderr (`cli/progress.ts`), keeping stdout for the report; under `serve` nothing is printed and `status` shows what is still waiting.
+- Never call a model during indexing. Check eligibility (`addons/summaries/eligibility.ts`) before any call, and keep `enrich --dry-run` accurate.
+- Language servers must not execute project code or download anything by default: put such switches in `initialization_options` of `DEFAULT_LSP_SERVERS`. Wait for server readiness on events (`waitUntilAnalysed`), never by sleeping.
+- `write_to_source` writes one file at a time, only when its hash still equals the indexed hash, and re-indexes it through `ensureFresh`. A language supports it by declaring `docComment` in its pack.
+- Model APIs are plain HTTP through `addons/http.ts`, with no vendor SDKs. A summary provider is a preset in `SUMMARY_PROVIDERS`: a request format (`anthropic`, or `openai` for everything OpenAI-compatible) plus default `base_url`, `model` and key variable, all overridable in config. Embedding providers are presets in `EMBEDDING_PROVIDERS`, all using `/embeddings`. Support a new vendor with a preset that uses its OpenAI-compatible endpoint, not with new request code.
+- API keys come from the environment only: `api_key_env` names the variable. The config schema rejects unknown keys, so a key in `config.json` fails loudly.
+- Tests use stand-ins, never real services: `tests/helpers/fakeLsp.ts` (a stdio language server), fake `SummaryProvider`s, and `Bun.serve` for HTTP providers.
 
 Resolution (`core/resolve.ts`) works from current rows only. Import resolution is memoised in the `Resolver` and dropped by `invalidateIfStructureChanged` when files are added or removed or a project config changes. Anything else derived from other files must be invalidated the same way, or not cached at all.
 
@@ -158,6 +181,7 @@ bun run index.ts <tool> <arg> --cwd <ws>      # any tool, e.g. `references src/a
 bun run index.ts index --cwd <workspace>      # bring the index up to date
 bun run index.ts watch --cwd <workspace>      # run the watcher (leader or follower)
 bun run index.ts doctor --cwd <workspace>     # refresh, then check the v2 index
+bun run index.ts enrich --dry-run --cwd <ws>  # count model calls for summaries/embeddings
 
 # unHussle must not be written to: keep the v2 index outside it.
 IDXR_DATA_DIR=/tmp/unhussle-v2 bun run index.ts doctor --cwd ../../ECN/unHussle

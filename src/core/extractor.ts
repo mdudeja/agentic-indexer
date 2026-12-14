@@ -1,3 +1,4 @@
+import type { DocCommentStyle } from 'src/languages/types'
 import type { FileFacts } from 'src/store/schema'
 
 /** Facts for one file, plus a note when the file parsed with recoverable syntax errors (stored in `files.error`). */
@@ -33,6 +34,8 @@ export interface Extractor {
   ): ResolvedImport
   /** `directory` when files in the same directory share names without imports (Go packages). */
   packageScope?(path: string): 'directory' | null
+  /** How a doc comment is written into a file of this language, or null when it cannot be. */
+  docCommentFor?(path: string): DocCommentStyle | null
 }
 
 /** Extractor with no language packs: every text file is stored as `text_only`. */

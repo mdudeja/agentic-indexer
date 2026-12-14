@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { handWrittenFirst, isGeneratedPath } from 'src/core/generated'
+import { handWrittenFirst, isGeneratedPath } from 'src/core/pathClasses'
 import type { FileRow, SymbolRow } from 'src/store/schema'
 import { filterPaths } from './search'
-import { defineTool, type ToolContext } from './tool'
+import { defineTool, docLine, type ToolContext } from './tool'
 
 const input = {
   target: z
@@ -23,6 +23,12 @@ const input = {
     .boolean()
     .default(true)
     .describe('Include class/type members, not just top-level declarations'),
+  docs: z
+    .boolean()
+    .default(true)
+    .describe(
+      'Append the first sentence of each doc comment, or its generated summary marked "(summary)"',
+    ),
 }
 
 export const outlineTool = defineTool({
@@ -45,7 +51,7 @@ export const outlineTool = defineTool({
     let used = 0
     let shownFiles = 0
     for (const file of files) {
-      const block = outlineFile(tc, file, args.members)
+      const block = outlineFile(tc, file, args.members, args.docs)
       const size = block.join('\n').length
       if (shownFiles > 0 && used + size > args.budget) break
       lines.push(...block, '')
@@ -87,6 +93,7 @@ function outlineFile(
   tc: ToolContext,
   file: FileRow,
   members: boolean,
+  docs: boolean,
 ): string[] {
   if (file.status === 'text_only')
     return [`${file.path} (text only, ${file.lineCount} lines)`]
@@ -101,7 +108,10 @@ function outlineFile(
   const header = `${file.path} (${file.language}, ${file.lineCount} lines, ${symbols.length} declarations${generated})`
   return [
     header,
-    ...symbols.map((s) => `${'  '.repeat(depth(s) + 1)}${describe(s)}`),
+    ...symbols.map((s) => {
+      const doc = docs ? docLine(tc, s) : null
+      return `${'  '.repeat(depth(s) + 1)}${describe(s)}${doc ? `  — ${doc}` : ''}`
+    }),
   ]
 }
 

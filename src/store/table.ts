@@ -36,6 +36,10 @@ export const col = {
   }),
   int: (name: string): Column<number> => ({ name, sql: 'INTEGER NOT NULL' }),
   real: (name: string): Column<number> => ({ name, sql: 'REAL NOT NULL' }),
+  blob: (name: string): Column<Uint8Array> => ({
+    name,
+    sql: 'BLOB NOT NULL',
+  }),
   bool: (name: string): Column<boolean> => ({
     name,
     sql: 'INTEGER NOT NULL',

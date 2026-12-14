@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from 'node:util'
 import { doctorCommand } from 'src/cli/doctor'
+import { enrichCommand } from 'src/cli/enrichCommand'
 import { isUserFacingError, UsageError } from 'src/cli/errors'
 import { indexCommand } from 'src/cli/indexCommand'
 import { serveCommand } from 'src/cli/serveCommand'
@@ -17,6 +18,7 @@ Server and index:
   index             Bring the index up to date with the working tree
   watch             Run the workspace watcher in the foreground (one leader per workspace)
   doctor            Check the index against the working tree (exit 1 if a target fails)
+  enrich            Run the enabled add-on jobs once: summaries, then embeddings
 
 Tools (same as over MCP; \`agentic-indexer <tool> --help\` lists options):
 ${TOOLS.map((tool) => `  ${tool.name.padEnd(17)} ${tool.title}`).join('\n')}
@@ -30,7 +32,14 @@ doctor options:
   --json            Print the report as JSON (also for index)
   --v1-db <path>    Check a v1 index database instead of the v2 index
   --no-refresh      Check the v2 index as stored, without updating it first
-  --examples <n>    Examples shown per failing target (default 10)`
+  --examples <n>    Examples shown per failing target (default 10)
+
+enrich options:
+  --summaries       Run the summaries job (even if disabled in config)
+  --embeddings      Run the embeddings job (even if disabled in config)
+  --limit <n>       At most n model calls (summaries) or texts (embeddings)
+  --dry-run         Only count what would be sent to the model
+  --json            Print the report as JSON`
 
 /** Dispatches to a command; returns the exit code. */
 async function main(argv: string[]): Promise<number> {
@@ -61,6 +70,10 @@ async function main(argv: string[]): Promise<number> {
       'no-refresh': { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       examples: { type: 'string' },
+      summaries: { type: 'boolean', default: false },
+      embeddings: { type: 'boolean', default: false },
+      limit: { type: 'string' },
+      'dry-run': { type: 'boolean', default: false },
     },
     strict: true,
   })
@@ -79,6 +92,18 @@ async function main(argv: string[]): Promise<number> {
         json: values.json,
         noRefresh: values['no-refresh'],
         examples: parsePositiveInt(values.examples, 10),
+      })
+    case 'enrich':
+      return enrichCommand({
+        cwd,
+        summaries: values.summaries,
+        embeddings: values.embeddings,
+        limit:
+          values.limit === undefined
+            ? undefined
+            : parsePositiveInt(values.limit, 0),
+        dryRun: values['dry-run'],
+        json: values.json,
       })
     default:
       console.error(`Unknown command: ${command}\n\n${USAGE}`)

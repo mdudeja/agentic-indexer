@@ -7,11 +7,13 @@ import {
   type TextQuery,
   type TextResult,
 } from 'src/core/textSearch'
-import { handWrittenFirst } from 'src/core/generated'
+import { handWrittenFirst } from 'src/core/pathClasses'
 import { groupBy, moreLine } from './format'
+import { semanticSearch } from 'src/addons/embeddings/search'
 import {
   defineTool,
   describe,
+  docLine,
   isGenerated,
   type ToolContext,
   type ToolOutput,
@@ -23,10 +25,10 @@ const input = {
     .min(1)
     .describe('Text, regex, symbol name or path fragment to look for'),
   mode: z
-    .enum(['auto', 'text', 'regex', 'symbol', 'path'])
+    .enum(['auto', 'text', 'regex', 'symbol', 'path', 'semantic'])
     .default('auto')
     .describe(
-      'auto: paths for path-like queries, symbols plus word matches for identifiers, text otherwise',
+      'auto: paths for path-like queries, symbols plus word matches for identifiers, text otherwise. semantic: declarations whose meaning is closest to a description (needs addons.embeddings)',
     ),
   path: z
     .string()
@@ -63,6 +65,8 @@ export const searchTool = defineTool({
         return symbolSearch(tc, args)
       case 'path':
         return pathSearch(tc, args)
+      case 'semantic':
+        return semanticSymbolSearch(tc, args)
       case 'identifier':
         return identifierSearch(tc, args)
       default:
@@ -180,6 +184,42 @@ async function symbolSearch(tc: ToolContext, args: Input): Promise<ToolOutput> {
       ...moreLine(shown.length, symbols.length, 'raise "limit" for more'),
     ].join('\n'),
     files: shown.map((s) => s.filePath),
+  }
+}
+
+/** Declarations ranked by embedding similarity to a natural-language query. */
+async function semanticSymbolSearch(
+  tc: ToolContext,
+  args: Input,
+): Promise<ToolOutput> {
+  const result = await semanticSearch(tc.ctx, args.query, args.limit * 3)
+  if (!result.ok)
+    return {
+      text: `Semantic search unavailable: ${result.reason}. Use mode "symbol" or "text".`,
+    }
+  const hits = filterSymbols(
+    result.hits.map((hit) => ({ ...hit, filePath: hit.symbol.filePath })),
+    args.path,
+  ).slice(0, args.limit)
+  if (hits.length === 0)
+    return { text: `No declarations close to ${JSON.stringify(args.query)}.` }
+  const lines = hits.flatMap(({ symbol, score }) => {
+    const doc = docLine(tc, symbol)
+    return [
+      `${score.toFixed(2)}  ${describe(tc, symbol)}`,
+      ...(doc ? [`      ${doc}`] : []),
+    ]
+  })
+  const notes =
+    result.embedded < result.total
+      ? [
+          `Embeddings cover ${result.embedded} of ${result.total} declarations; the rest are still being built.`,
+        ]
+      : []
+  return {
+    text: lines.join('\n'),
+    files: hits.map((h) => h.symbol.filePath),
+    notes,
   }
 }
 

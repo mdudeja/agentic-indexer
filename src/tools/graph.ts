@@ -1,4 +1,4 @@
-import { Glob } from 'bun'
+import { isTestPath } from 'src/core/pathClasses'
 import { z } from 'zod'
 import { handleOf } from 'src/core/resolve'
 import type { SymbolRow } from 'src/store/schema'
@@ -201,8 +201,5 @@ async function impact(tc: ToolContext, args: Input): Promise<ToolOutput> {
 
 /** Paths matching the configured test file patterns. */
 function isTest(tc: ToolContext, paths: string[]): Set<string> {
-  const globs = tc.ctx.ws.config.test_file_patterns.map(
-    (pattern) => new Glob(pattern),
-  )
-  return new Set(paths.filter((path) => globs.some((glob) => glob.match(path))))
+  return new Set(paths.filter((path) => isTestPath(tc.ctx.ws.config, path)))
 }

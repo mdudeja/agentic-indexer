@@ -119,6 +119,19 @@ Fixes found while reaching these numbers, each a real resolver bug:
 - unHussle: map 30 ms, references 45 ms, search 13 ms, outline 8 ms, graph 9 ms.
 - volunteer_management: map 104 ms, references 15 ms.
 
+## Go free reads and grouped declarations (2026-12-14, after Phase 5)
+
+`analyze` found the gap. In Go, a lowercase package-level value used in a sibling file of the same package (`a.record(ctx, ended > 0, actionRoleEnded, id)`) was not a ref. Bare reads were kept only for capitalised names or names declared in the same file, because the extractor could not tell such a name from a local variable.
+
+- **Fix:** the Go query marks local bindings (`@local.name`: parameters, `:=`, range, type-switch and receive variables, local `var`/`const`). The pack names its function scopes (`freeReadScopes`). A bare read that no enclosing function binds is now kept, and query-time resolution links it as `same-package`. Go reads on volunteer_management went from 22,420 to 22,627 (+0.9%), so locals stay out.
+- **Doctor:** the Go oracle did not see names inside top-level `const (`/`var (`/`type (` groups. It now reads them, which adds 1,324 exported declarations to the measure on volunteer_management.
+- Unexported Go names are still not measured. As words they collide with locals, comments and strings in sibling files (`day := …`, "record attendance"). Measuring them was tried and gave 95.0%, with the misses almost all text-side false positives. The golden fixture covers the fix instead.
+
+| Repo | Exported-declaration recall | Usage recall |
+|---|---|---|
+| volunteer_management | 100.0% (6416/6416) | 98.9% (2897/2930), was 98.7% (2287/2318) |
+| unHussle, this repo, v1's repo | unchanged (100%) | unchanged (99.9%, 100%, 100%) |
+
 ## How the numbers are measured
 
 - **Ground truth comes from outside the index.** Declarations are found by the regex oracles in `src/core/doctor/oracles.ts`, not by tree-sitter, so the extractor is never graded against itself.

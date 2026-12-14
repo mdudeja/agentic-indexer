@@ -41,6 +41,7 @@ describe('MCP server', () => {
       'read',
       'references',
       'graph',
+      'analyze',
       'status',
     ])
       expect(SERVER_INSTRUCTIONS).toContain(`- ${name}:`)

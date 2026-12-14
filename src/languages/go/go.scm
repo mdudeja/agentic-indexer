@@ -19,6 +19,20 @@
 (var_spec name: (identifier) @name) @definition.variable
 
 ; ---------------------------------------------------------------------------------------------
+; Local bindings: bare reads of these names inside the function are locals, not package-level
+; names (see `freeReadScopes`). Top-level var/const specs have no enclosing function: ignored.
+; ---------------------------------------------------------------------------------------------
+
+(parameter_declaration name: (identifier) @local.name)
+(variadic_parameter_declaration name: (identifier) @local.name)
+(short_var_declaration left: (expression_list (identifier) @local.name))
+(range_clause left: (expression_list (identifier) @local.name))
+(type_switch_statement alias: (expression_list (identifier) @local.name))
+(receive_statement left: (expression_list (identifier) @local.name))
+(var_spec name: (identifier) @local.name)
+(const_spec name: (identifier) @local.name)
+
+; ---------------------------------------------------------------------------------------------
 ; References
 ; ---------------------------------------------------------------------------------------------
 

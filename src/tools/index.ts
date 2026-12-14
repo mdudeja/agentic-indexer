@@ -1,3 +1,4 @@
+import { analyzeTool } from './analyze'
 import { graphTool } from './graph'
 import { mapTool } from './map'
 import { outlineTool } from './outline'
@@ -15,6 +16,7 @@ export const TOOLS: ToolDefinition[] = [
   referencesTool,
   graphTool,
   mapTool,
+  analyzeTool,
   statusTool,
 ] as unknown as ToolDefinition[]
 

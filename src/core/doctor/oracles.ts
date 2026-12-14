@@ -72,6 +72,7 @@ const ORACLES: Oracle[] = [
         ...(m[1] ? { member: true } : {}),
       })),
       ...matchLines(lines, GO_TYPE_OR_VALUE, (m) => goDeclaration(m[1]!)),
+      ...goGroupedDeclarations(lines),
     ],
   },
   {
@@ -132,6 +133,34 @@ function matchLines(
 /** Python has no export keyword; a leading underscore marks a name private. */
 function pythonDeclaration(name: string): Omit<Declaration, 'line'> {
   return { name, exported: !name.startsWith('_') }
+}
+
+const GO_GROUP_START = /^(?:type|var|const)\s*\($/
+/** A spec in a top-level group: `\tName`, `\tName Type = x`, `\ta, b = 1, 2`. */
+const GO_GROUP_SPEC = /^\t([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)(?=\s|$)/
+
+/**
+ * Names declared in top-level `const (`, `var (` and `type (` groups, one tab deep. Groups
+ * inside functions are indented, so they never match.
+ */
+function goGroupedDeclarations(lines: string[]): Declaration[] {
+  const found: Declaration[] = []
+  let inGroup = false
+  lines.forEach((text, index) => {
+    if (!inGroup) {
+      inGroup = GO_GROUP_START.test(text)
+      return
+    }
+    if (text.startsWith(')')) {
+      inGroup = false
+      return
+    }
+    const spec = GO_GROUP_SPEC.exec(text)
+    if (!spec) return
+    for (const name of spec[1]!.split(/\s*,\s*/))
+      if (name !== '_') found.push({ ...goDeclaration(name), line: index + 1 })
+  })
+  return found
 }
 
 /** Go exports capitalised names. */

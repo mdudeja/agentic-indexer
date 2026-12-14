@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { handleOf, type Usage, type UsageClass } from 'src/core/resolve'
 import { searchText } from 'src/core/textSearch'
 import type { SymbolRow } from 'src/store/schema'
-import { handWrittenFirst } from 'src/core/generated'
+import { handWrittenFirst } from 'src/core/pathClasses'
+import type { LspLocation } from 'src/addons/lsp/LspManager'
 import { groupBy, loc, moreLine, SourceLines } from './format'
 import { defineTool, describe, isGenerated, type ToolContext } from './tool'
 
@@ -21,6 +22,12 @@ const input = {
     .describe(
       'Also list unlinked word matches (comments, strings, object keys, other languages)',
     ),
+  precise: z
+    .boolean()
+    .default(false)
+    .describe(
+      'Also ask the language server (addons.lsp) and compare: usages it confirms, ones only it finds, and linked ones it does not report. Slower on first use while the server loads the project',
+    ),
 }
 
 const GROUP_TITLES: Record<UsageClass, string> = {
@@ -37,6 +44,8 @@ export type ReferenceGroups = {
   others: SymbolRow[]
   usages: Usage[]
   importerFiles: string[]
+  /** `path:line` of every import binding of the symbol. */
+  importLines: string[]
   mentions: { path: string; line: number; text: string }[]
 }
 
@@ -118,9 +127,77 @@ export const referencesTool = defineTool({
         ).map((l) => `  ${l}`),
       )
     }
-    return { text: lines.join('\n'), files: [found.symbol.filePath, ...files] }
+    const notes: string[] = []
+    if (args.precise) {
+      const answer = await tc.addons.lsp.references(found.symbol)
+      if (answer.ok)
+        lines.push(
+          '',
+          ...(await compareWithServer(found, answer, source, args.limit)),
+        )
+      else notes.push(`Precise references unavailable: ${answer.reason}`)
+    }
+    return {
+      text: lines.join('\n'),
+      files: [found.symbol.filePath, ...files],
+      notes,
+    }
   },
 })
+
+/** The language server's references set against the index's usages. */
+async function compareWithServer(
+  found: ReferenceGroups,
+  answer: { server: string; value: LspLocation[] },
+  source: SourceLines,
+  limit: number,
+): Promise<string[]> {
+  const server = new Set(answer.value.map((l) => loc(l.path, l.line)))
+  const at = (u: Usage) => loc(u.ref.filePath, u.ref.line)
+  const linked = found.usages.filter((u) => u.class !== 'name-only')
+  const nameOnly = found.usages.filter((u) => u.class === 'name-only')
+  const known = new Set([...found.usages.map(at), ...found.importLines])
+  const onlyServer: LspLocation[] = []
+  for (const l of answer.value) {
+    if (known.has(loc(l.path, l.line))) continue
+    // A JSX closing tag repeats the element whose opening tag is the recorded usage.
+    const text = (await source.lines(l.path))[l.line - 1] ?? ''
+    if (text.slice(Math.max(0, l.col - 3), l.col - 1) === '</') continue
+    onlyServer.push(l)
+  }
+  const unconfirmed = linked.filter((u) => !server.has(at(u)))
+  const files = new Set(answer.value.map((l) => l.path))
+  const lines = [
+    `Language server (${answer.server}): ${answer.value.length} references in ${files.size} files.`,
+    `  Confirms ${linked.length - unconfirmed.length} of ${linked.length} linked usages${
+      nameOnly.length
+        ? ` and ${nameOnly.filter((u) => server.has(at(u))).length} of ${nameOnly.length} same-name ones`
+        : ''
+    }.`,
+  ]
+  const list = async (
+    title: string,
+    items: { path: string; line: number }[],
+  ) => {
+    if (items.length === 0) return
+    lines.push(`  ${title}: ${items.length}`)
+    for (const item of items.slice(0, limit))
+      lines.push(
+        `    ${loc(item.path, item.line)}  ${await source.line(item.path, item.line)}`,
+      )
+    lines.push(
+      ...moreLine(Math.min(items.length, limit), items.length).map(
+        (l) => `    ${l}`,
+      ),
+    )
+  }
+  await list('Found only by the server', onlyServer)
+  await list(
+    'Linked by the index, not reported by the server',
+    unconfirmed.map((u) => ({ path: u.ref.filePath, line: u.ref.line })),
+  )
+  return lines
+}
 
 /**
  * Structured usages of the best-matching symbol, plus word matches on lines that no usage,
@@ -157,6 +234,7 @@ export async function collectReferences(
       : others.filter((o) => o.name === symbol.name),
     usages,
     importerFiles: [...new Set(importers.map((i) => i.row.filePath))].sort(),
+    importLines: importers.map((i) => loc(i.row.filePath, i.row.line)),
     mentions,
   }
 }

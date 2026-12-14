@@ -12,7 +12,7 @@ import type {
   ExtractResult,
   ResolvedImport,
 } from 'src/core/extractor'
-import type { LanguagePack } from './types'
+import type { DocCommentStyle, LanguagePack } from './types'
 
 type LoadedPack = { parser: Parser; query: Query; pack: ResolvedPack }
 
@@ -37,7 +37,12 @@ function initParser(): Promise<void> {
 
 /** Resolved pack fields that shape stored facts, serialisable for the version hash. */
 function extractionSettings(pack: ResolvedPack): Record<string, unknown> {
-  const { resolveImport: _resolve, packageScope: _scope, ...rest } = pack
+  const {
+    resolveImport: _resolve,
+    packageScope: _scope,
+    docComment: _docComment,
+    ...rest
+  } = pack
   return Object.fromEntries(
     Object.entries(rest).map(([key, value]) => [
       key,
@@ -130,6 +135,12 @@ export class PackRegistry implements Extractor {
     return this.resolved(language).packageScope ?? null
   }
 
+  docCommentFor(path: string): DocCommentStyle | null {
+    const language = this.languageFor(path)
+    if (!language) return null
+    return this.resolved(language).docComment ?? null
+  }
+
   /** Loads (or returns the cached) parser, compiled query and resolved settings for a pack. */
   load(id: string): Promise<LoadedPack> {
     let loading = this.loaded.get(id)
@@ -170,6 +181,8 @@ export class PackRegistry implements Extractor {
         'resolveImport',
         'normalizeSource',
         'packageScope',
+        'docComment',
+        'freeReadScopes',
       ] as const) {
         if (pack[key] !== undefined) Object.assign(merged, { [key]: pack[key] })
       }

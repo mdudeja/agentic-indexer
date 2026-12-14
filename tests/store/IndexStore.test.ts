@@ -62,6 +62,7 @@ const facts = (...names: string[]): FileFacts => ({
     signature: `function ${name}()`,
     docstring: null,
     exported: true,
+    contentHash: `hash-${name}`,
   })),
   refs: names.map((name) => ({
     name: `call_${name}`,
@@ -152,6 +153,19 @@ describe('table definitions', () => {
       filePath: 'a.ts',
     })
     roundTrip(schema.dirty, { path: 'a.ts', seq: 3 })
+    roundTrip(schema.summaries, {
+      contentHash: 'c',
+      summary: null,
+      outcome: 'skip',
+      model: 'm',
+      createdAt: 1,
+    })
+    roundTrip(schema.embeddings, {
+      textHash: 't',
+      model: 'm',
+      vector: new Uint8Array([1, 2, 3, 4]),
+      createdAt: 1,
+    })
   })
 })
 

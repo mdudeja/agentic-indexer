@@ -8,12 +8,13 @@ export const SERVER_INSTRUCTIONS = `Code navigation for this workspace. Every an
 
 Use these tools instead of grep, find, cat or sed:
 - map: orientation in an unfamiliar codebase or directory (languages, directories and roles, entry points, most-used symbols).
-- outline: declarations of a file, directory or glob with line ranges and signatures, before reading code.
-- search: text or regex over file contents (grouped by file, with the enclosing symbol of each hit), symbol names, or file paths. mode "auto" picks one.
-- read: numbered lines by symbol handle (path#Class.method), name, line range (path:10-40) or file.
-- references: every usage of a symbol grouped by confidence (same file, imported, same package, member by name, name only), importing files, and unlinked text mentions. Use before renaming, changing or deleting.
+- outline: declarations of a file, directory or glob with line ranges, signatures and one-line descriptions (doc comments, or generated summaries marked "(summary)"), before reading code.
+- search: text or regex over file contents (grouped by file, with the enclosing symbol of each hit), symbol names, or file paths. mode "auto" picks one; mode "semantic" finds declarations by a description of what they do (when embeddings are enabled).
+- read: numbered lines by symbol handle (path#Class.method), name, line range (path:10-40) or file. precise=true adds the language server's type for a symbol.
+- references: every usage of a symbol grouped by confidence (same file, imported, same package, member by name, name only), importing files, and unlinked text mentions. Use before renaming, changing or deleting. precise=true also asks the language server and shows what it confirms or adds.
 - graph: callers and callees to depth N, or mode "impact" for the files and tests affected by changing a symbol or file.
-- status: index health; status with doctor=true verifies the index against disk.
+- analyze: dead code (by confidence), coupling between files and directories (with cycles), and git hotspots.
+- status: index health and add-ons; status with doctor=true verifies the index against disk.
 
 Symbols are addressed by handles like src/store/db.ts#Repo.save, which search, outline and references print. Lines are 1-based and locations are path:line. When a name matches several symbols, the best match is used and the others are listed; pass a handle to choose.`
 

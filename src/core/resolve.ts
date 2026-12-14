@@ -3,7 +3,7 @@ import { basename, dirname, join, posix } from 'node:path'
 import type { ImportRow, RefRow, SymbolRow } from 'src/store/schema'
 import type { IndexContext } from './context'
 import type { ResolvedImport } from './extractor'
-import { handWrittenFirst } from './generated'
+import { handWrittenFirst } from './pathClasses'
 
 /**
  * Query-time resolution. The store holds per-file facts only; every cross-file link is

@@ -1,6 +1,9 @@
-import { Glob } from 'bun'
 import { z } from 'zod'
-import { isGeneratedPath } from 'src/core/generated'
+import {
+  isEntryPointPath,
+  isGeneratedPath,
+  isTestPath,
+} from 'src/core/pathClasses'
 import { handleOf } from 'src/core/resolve'
 import type { FileRow } from 'src/store/schema'
 import { filterPaths } from './search'
@@ -153,17 +156,15 @@ const ROLE_NAMES: [RegExp, string][] = [
 /** A role guess from the directory name, or from its files being mostly tests. */
 function roleOf(tc: ToolContext, dir: string, files: FileRow[]): string | null {
   for (const [pattern, role] of ROLE_NAMES) if (pattern.test(dir)) return role
-  const tests = tc.ctx.ws.config.test_file_patterns.map((p) => new Glob(p))
   const testFiles = files.filter((f) =>
-    tests.some((g) => g.match(f.path)),
+    isTestPath(tc.ctx.ws.config, f.path),
   ).length
   return testFiles > files.length / 2 ? 'mostly tests' : null
 }
 
 function entryPointLines(tc: ToolContext, files: FileRow[]): string[] {
-  const globs = tc.ctx.ws.config.entry_point_patterns.map((p) => new Glob(p))
   const entries = files
-    .filter((f) => f.language && globs.some((g) => g.match(f.path)))
+    .filter((f) => f.language && isEntryPointPath(tc.ctx.ws.config, f.path))
     .map((f) => f.path)
     .sort(
       (a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b),

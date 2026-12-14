@@ -35,3 +35,14 @@ func (s *Server) Start() error {
 func helper(s *Server) {
 	run(s.Start, cfg.Limits.MaxConns)
 }
+
+// audit uses package-level names from this file (debug) and a sibling file (names,
+// maxRetries) as values; its parameters, range variables and closure parameter are locals.
+func audit(count int) {
+	record(debug, count)
+	for i, name := range names {
+		record(i, name, maxRetries)
+	}
+	handler := func(limit int) { record(limit, debug) }
+	handler(1)
+}

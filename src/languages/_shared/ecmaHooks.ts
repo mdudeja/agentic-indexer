@@ -34,6 +34,7 @@ export function blankTypeOnlyStarExports(text: string): string {
 /** Settings and hooks shared by the JavaScript and TypeScript packs. */
 export const ecmaHooks = {
   docstringStyle: 'preceding-comment',
+  docComment: { style: 'block', open: '/**', close: '*/' },
   declarationWrappers: WRAPPERS,
   localScopes: ['statement_block', 'for_in_statement', 'for_statement'],
   ignoreRefsIn: ['import_statement', 'export_clause', 'jsx_closing_element'],

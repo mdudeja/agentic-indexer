@@ -24,6 +24,12 @@ const input = {
     .max(2000)
     .default(400)
     .describe('Maximum lines returned'),
+  precise: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Symbol reads only: add the language server's type information for the symbol (addons.lsp)",
+    ),
 }
 
 type Input = z.infer<z.ZodObject<typeof input>>
@@ -120,6 +126,20 @@ async function readSymbol(
     symbol.endLine + args.context,
     args.max_lines,
   )
+  const notes: string[] = []
+  const typeLines: string[] = []
+  if (args.precise) {
+    const answer = await tc.addons.lsp.hover(symbol)
+    if (!answer.ok) notes.push(`Type information unavailable: ${answer.reason}`)
+    else if (answer.value)
+      typeLines.push(
+        `Type (${answer.server}):`,
+        ...answer.value
+          .split('\n')
+          .slice(0, MAX_TYPE_LINES)
+          .map((l) => `  ${l}`),
+      )
+  }
   const header = describe(tc, symbol)
   const alternatives = query.includes('#')
     ? []
@@ -129,14 +149,19 @@ async function readSymbol(
   return {
     text: [
       header,
+      ...typeLines,
       body.text,
       ...(alternatives.length
         ? ['', `Other matches for "${query}":`, ...alternatives]
         : []),
     ].join('\n'),
     files: [symbol.filePath],
+    notes,
   }
 }
+
+/** Longest hover text shown by a precise read. */
+const MAX_TYPE_LINES = 15
 
 /** First line of the comment/decorator block directly above `startLine` (1-based). */
 function docStart(lines: string[], startLine: number): number {

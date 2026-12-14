@@ -3,7 +3,12 @@ import { indexDbPath } from 'src/core/context'
 import { formatDoctorReport, runDoctor } from 'src/core/doctor'
 import { StoreIndexReader } from 'src/core/doctor/storeReader'
 import { isProcessAlive, staleAfterMs } from 'src/watcher/leadership'
-import { defineTool } from './tool'
+import { LAST_ENRICH_KEY } from 'src/addons/enrich'
+import { symbolsByTextHash } from 'src/addons/embeddings/job'
+import { createEmbeddingProvider } from 'src/addons/embeddings/providers'
+import { summaryCandidates } from 'src/addons/summaries/eligibility'
+import { SUMMARY_PROVIDERS } from 'src/addons/summaries/providers'
+import { defineTool, type ToolContext } from './tool'
 
 const input = {
   doctor: z
@@ -53,6 +58,7 @@ export const statusTool = defineTool({
           : 'none'
       }`,
     ]
+    lines.push('', ...addonLines(tc))
     if (failed.length) {
       lines.push('', `Could not be parsed (${failed.length}), no symbols:`)
       lines.push(
@@ -79,6 +85,63 @@ export const statusTool = defineTool({
     return { text: lines.join('\n') }
   },
 })
+
+/** One line per add-on: off, or what it covers and how its last run ended. */
+function addonLines(tc: ToolContext): string[] {
+  const { ctx } = tc
+  const { lsp, summaries, embeddings } = ctx.ws.config.addons
+  const lines = ['Add-ons:']
+  lines.push(
+    `  LSP: ${lsp.enabled ? `on (${[...new Set(Object.values(lsp.servers).map((s) => s.command[0]))].join(', ')})` : 'off'}`,
+  )
+  const last = lastRun(ctx.store.getMeta(LAST_ENRICH_KEY))
+  if (!summaries.enabled) lines.push('  Summaries: off')
+  else {
+    const counts = ctx.store.summaryCounts()
+    const remaining = summaryCandidates(ctx).length
+    lines.push(
+      `  Summaries: on (${summaries.provider} ${summaries.model ?? SUMMARY_PROVIDERS[summaries.provider].model}): ${counts.ok} summarised, ${counts.skip} skipped as trivial, ${counts.rejected} rejected, ${remaining} waiting${summaries.write_to_source ? '; written into source' : ''}`,
+    )
+    if (last?.summaries?.error)
+      lines.push(`    last run stopped: ${last.summaries.error}`)
+  }
+  if (!embeddings.enabled) lines.push('  Embeddings: off')
+  else {
+    let model = '?'
+    let covered = 0
+    const current = symbolsByTextHash(ctx)
+    try {
+      model = createEmbeddingProvider(embeddings).model
+      const stored = ctx.store.embeddedHashes(model)
+      covered = [...current.keys()].filter((h) => stored.has(h)).length
+    } catch (error) {
+      lines.push(`    ${(error as Error).message}`)
+    }
+    lines.push(
+      `  Embeddings: on (${model}): ${covered} of ${current.size} declarations embedded`,
+    )
+    if (last?.embeddings?.error)
+      lines.push(`    last run stopped: ${last.embeddings.error}`)
+  }
+  if (last)
+    lines.push(`  Last enrichment run: ${new Date(last.at).toISOString()}`)
+  return lines
+}
+
+type LastRun = {
+  at: number
+  summaries: { error: string | null } | null
+  embeddings: { error: string | null } | null
+}
+
+function lastRun(raw: string | null): LastRun | null {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as LastRun
+  } catch {
+    return null
+  }
+}
 
 function countBy(values: string[]): Map<string, number> {
   const counts = new Map<string, number>()

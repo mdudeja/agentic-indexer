@@ -210,7 +210,12 @@ export function checkExportRecall(scans: ScannedFile[]): CheckResult {
   }
 }
 
-/** Lists the exported declarations whose usages are measured, one per (file, name). */
+/**
+ * Lists the exported declarations whose usages are measured, one per (file, name).
+ * Unexported Go names are not measured: as words they collide with locals, comments and
+ * strings in sibling files (`day := ...`, "record attendance"), which a line-based oracle
+ * cannot tell apart from uses.
+ */
 export function usageTargets(scans: ScannedFile[]): UsageTarget[] {
   const seen = new Set<string>()
   const targets: UsageTarget[] = []
@@ -295,7 +300,7 @@ export async function checkUsageRecall(
     })
   }
   const notes = [
-    `${targets.length} exported symbols measured; ${symbolsWithUsers} are used by text in other files (name mentioned and defining module imported); ${examples.length} of those get no usage from the index.`,
+    `${targets.length} exported symbols measured; ${symbolsWithUsers} are used by text in other files (name mentioned and defining module imported, or same package); ${examples.length} of those get no usage from the index.`,
     `${unbackedPairs} (symbol, file) usages reported by the index have no word-boundary mention in that file.`,
   ]
   if (reader.nameOnlyFiles && textPairs > 0)

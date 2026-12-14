@@ -1,19 +1,21 @@
 import { z } from 'zod'
+import { createAddons, type Addons } from 'src/addons'
 import type { IndexContext } from 'src/core/context'
 import { ensureFresh, type FreshnessReport } from 'src/core/freshness'
 import { Resolver } from 'src/core/resolve'
-import { isGeneratedPath } from 'src/core/generated'
+import { isGeneratedPath } from 'src/core/pathClasses'
 import type { SymbolRow } from 'src/store/schema'
 import { degradedNotes, describeSymbol, pendingNote } from './format'
 
-/** What every tool gets: the open index and a resolver bound to it. */
+/** What every tool gets: the open index, a resolver bound to it, and the optional add-ons. */
 export type ToolContext = {
   ctx: IndexContext
   resolver: Resolver
+  addons: Addons
 }
 
 export function createToolContext(ctx: IndexContext): ToolContext {
-  return { ctx, resolver: new Resolver(ctx) }
+  return { ctx, resolver: new Resolver(ctx), addons: createAddons(ctx) }
 }
 
 /** True when a path is generated code (`generated_patterns`): ranked last and tagged in answers. */
@@ -24,6 +26,27 @@ export function isGenerated(tc: ToolContext, path: string): boolean {
 /** One-line description of a symbol, tagged when it is generated code. */
 export function describe(tc: ToolContext, symbol: SymbolRow): string {
   return describeSymbol(symbol, isGenerated(tc, symbol.filePath))
+}
+
+/**
+ * First sentence of a symbol's doc comment, or its generated summary marked `(summary)`;
+ * null when it has neither.
+ */
+export function docLine(tc: ToolContext, symbol: SymbolRow): string | null {
+  if (symbol.docstring) return firstSentence(symbol.docstring)
+  const summary = tc.ctx.store.summaryOf(symbol.contentHash)
+  return summary ? `${firstSentence(summary)} (summary)` : null
+}
+
+const MAX_DOC_LINE = 160
+
+function firstSentence(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const end = flat.search(/[.!?](\s|$)/)
+  const sentence = end >= 0 ? flat.slice(0, end + 1) : flat
+  return sentence.length > MAX_DOC_LINE
+    ? `${sentence.slice(0, MAX_DOC_LINE - 1)}…`
+    : sentence
 }
 
 /** A tool's answer before the trust footer is added. */
@@ -82,6 +105,7 @@ export async function runTool<S extends Shape>(
     },
   )
   invalidateIfStructureChanged(tc, report)
+  await tc.addons.lsp.notifyChanged(report)
   const output = await tool.run(tc, input)
   const footer = [
     ...pendingNote(report),

@@ -124,6 +124,7 @@ src/
 | `references` | `inspect_symbol references`, `inspect_imports` | Definitions, usages by confidence, importers, inheritors |
 | `graph` | `trace_code_graph`, `analyze_change_impact` | Callers/callees to depth N; impact mode lists affected files and tests |
 | `map` | `explore_architecture` | Directory roles, entry points, top symbols by usage, per-language coverage |
+| `analyze` | `analyze_quality` | Added in Phase 5: dead code by confidence, coupling (fan-in/out, directory edges and cycles), git hotspots |
 | `status` | `audit_index` | Coverage, unparsed and pending files; `doctor` runs the deep check below |
 
 Conventions: 1-based lines, `path:line` everywhere, truncation with counts, a trust footer only when something is degraded, MCP server `instructions` explaining when to use each tool. `analyze_quality` modes (dead code, coupling, hotspots) return later as an `analyze` tool built on `refs`.
@@ -197,7 +198,45 @@ Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callE
      - `generated_patterns` (config; defaults cover `**/generated/**`, `*.gen.*`, `*.pb.go`, `*_pb2.py`, `*.g.dart` and similar) only affects queries. Symbol lookup prefers hand-written code, `search` fills its limit from hand-written files first, and `outline`/`map` list generated code last. Answers tag it `(generated)`.
      - Changing the patterns never rebuilds the index.
      - Ignored code is not labelled at call sites. An unindexed target cannot be told apart from any other unresolved call, so such calls stay `unresolved`.
-5. **Add-ons**: LSP on demand, summaries, embeddings; then `analyze`.
+5. **Add-ons** (done): LSP on demand, summaries, embeddings, then `analyze`. Everything is off by default (`addons` in `config.json`), lives in `src/addons/`, and core indexing never waits for it.
+   - **LSP** (`addons/lsp/`): `references` and `read` take `precise: true`.
+     - `references` compares the server's answer with the index: usages it confirms, ones only it finds, and linked ones it does not report. JSX closing tags are left out, because the index records an element once, at its opening tag.
+     - `read` adds the server's hover text (the type).
+     - A server starts lazily per command, stays in step with the files `ensureFresh` saw change (`didChange` for open documents, `didChangeWatchedFiles` for the rest), and stops after `idle_shutdown_ms`.
+     - Deviation: v1 waited for diagnostics by polling every 50 ms. v2 waits on events: the server has published diagnostics for the file and reports no work in progress (`$/progress`, rust-analyzer's `serverStatus`). Asking right after `didOpen` returned partial answers, because typescript-language-server loads the project asynchronously.
+     - Deviation: each server takes `initialization_options`, and the defaults never build or download anything. rust-analyzer runs no build scripts, proc macros or `cargo check`; the TypeScript server acquires no typings. With rust-analyzer's defaults, the first trial ran unHussle's build scripts into its (gitignored) `target/`. A query tool must not execute project code as a side effect.
+     - Measured cold: 1.8 s (TypeScript, this repo), 0.7 s (gopls, volunteer_management), 3.7 s (rust-analyzer, unHussle).
+   - **Summaries** (`addons/summaries/`):
+     - Each symbol stores `content_hash` (the hash of its declaration text, a per-file fact). Summaries live in a persistent `summaries` table keyed by it, so a rebuild or an unrelated edit never pays for regeneration. Rows for content no longer indexed are pruned after 30 days, so switching branches back and forth stays free.
+     - The prompt, sanitizer and eligibility filter are as specified above; SKIP and rejected outputs are stored too, so they are never retried.
+     - Summaries are shown in `outline` (marked "(summary)") and in semantic search results, and indexed in FTS.
+     - `write_to_source` uses a new pack setting, `docComment` (block, line or body-string style), which stays out of the extraction version. Languages without it keep summaries in the index only.
+     - Deviation (changed in review): one loader with two request formats instead of a provider class per vendor, and no SDK.
+       - `provider` picks a preset: a request format plus default `base_url`, `model` and key variable. `anthropic` uses Claude's Messages API. `openai`, `gemini` (its OpenAI-compatible endpoint) and `ollama` (`/v1`, no key) use Chat Completions; `openai` with a `base_url` also covers OpenRouter and local servers.
+       - `base_url`, `model` and `api_key_env` (the name of the environment variable holding the key) override the preset. The key is required only for the preset's own endpoint.
+       - The default is `anthropic` with `claude-opus-5-5`. Claude stays in its native format: Anthropic presents its OpenAI-compatible endpoint as a way to try or compare Claude, not a full equivalent.
+       - A first version used `@anthropic-ai/sdk` for Claude only. It was dropped because it was a large dependency for one request, and the only provider that differed from the rest.
+       - Every request goes through `addons/http.ts`: 408/409/429 and 5xx are retried with exponential backoff, honouring `Retry-After`, and other errors fail at once.
+     - A job stops after three consecutive API failures and reports why in `status`.
+   - **Embeddings** (`addons/embeddings/`):
+     - Deviation: vectors are keyed by the hash of the embedded text (kind, handle, signature, doc or summary, path) and the model, not by the content hash, so a new summary re-embeds exactly that symbol.
+     - One request format, OpenAI's `/embeddings`, sent in batches. `provider` picks a preset with each vendor's cheapest model, since embedding needs no reasoning:
+       - `ollama` (default): `nomic-embed-text`, local, no key;
+       - `openai`: `text-embedding-3-small`;
+       - `gemini`: `gemini-embedding-001`, through its OpenAI-compatible endpoint;
+       - `voyage`: `voyage-3.5-lite`. Anthropic has no embeddings API and recommends Voyage, whose `/embeddings` matches OpenAI's.
+       - `base_url`, `model` and `api_key_env` work as for summaries. Vectors are stored under `model@host`.
+     - `search` mode `semantic` ranks by cosine similarity, brute force over the stored vectors: a few thousand per repository take milliseconds, so `sqlite-vec` was not needed.
+   - **Running the jobs**:
+     - The watcher leader runs enrichment in the background after each reconcile: summaries first (the embedded text includes them), then embeddings. Only the leader does this, so several `serve` processes never pay twice.
+     - `enrich` runs the jobs once, and `--dry-run` counts the model calls. Full first runs: unHussle 631 summaries and 1,644 embeddings; volunteer_management 524 and 5,902; this repo 203 and 713.
+   - **`analyze`**:
+     - `dead`: top-level declarations with no linked users, split into not exported, exported, unlinked text mentions in other files, and same-name refs only. Names starting with `_`, conventional names and entry-point exports are excluded.
+     - `coupling`: fan-in and fan-out from imports resolved now, directory edges at `depth` (default 3), and directory cycles.
+     - `hotspots`: git commits × √lines, with importing files.
+     - The text-mention group exists because of a gap found while testing: in Go, a lowercase package-level value used in a sibling file was not a ref, so it looked dead. That gap is now fixed in the Go pack (next bullet); the group still catches uses the index cannot see.
+   - **Go free reads** (fixed after review): the capture vocabulary gained `@local.name` (local bindings) and packs a `freeReadScopes` setting. In those scopes, a bare `read` not bound locally is a package-level name and is kept, then linked as `same-package` at query time. The Go doctor oracle now also reads names inside top-level `const (`/`var (`/`type (` groups. Numbers are in `docs/baselines.md`.
+   - `core/generated.ts` became `core/pathClasses.ts` (`matchesAny`, `isGeneratedPath`, `isTestPath`, `isEntryPointPath`), shared by tools and add-ons.
 6. **Docs**: keep `AGENTS.md` current with each phase; write `README.md` (install, MCP setup, tools, configuration).
 
 ## Verification

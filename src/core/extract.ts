@@ -1,3 +1,4 @@
+import { hashText } from './hash'
 import type { Node, Query, QueryCapture, QueryMatch } from 'web-tree-sitter'
 import type { ExtractResult } from 'src/core/extractor'
 import type {
@@ -10,7 +11,7 @@ import type {
 import type { DeclarationContext, LanguagePack } from 'src/languages/types'
 
 /** Bump when this file's output changes for the same queries; part of the extractor version. */
-export const EXTRACT_LOGIC_VERSION = 2
+export const EXTRACT_LOGIC_VERSION = 4
 
 /** Definition kinds that are variables: dropped when they sit inside a local scope. */
 const VARIABLE_KINDS = new Set(['constant', 'variable'])
@@ -52,6 +53,8 @@ export type ResolvedPack = Pick<
   | 'resolveImport'
   | 'normalizeSource'
   | 'packageScope'
+  | 'docComment'
+  | 'freeReadScopes'
 >
 
 /** Sibling node types skipped when looking for a declaration's doc comment (attributes, decorators). */
@@ -78,6 +81,7 @@ export function extractFacts(
       imports,
       pack,
       bindingPositions(matches),
+      localBindings(matches, pack),
     ),
     imports,
   }
@@ -230,6 +234,7 @@ function buildSymbol(
       signature: signatureOf(node, source),
       docstring: docstringOf(node, outer, pack),
       exported,
+      contentHash: hashText(node.text),
     },
   }
 }
@@ -359,6 +364,7 @@ function collectRefs(
   imports: ImportFact[],
   pack: ResolvedPack,
   importBindings: Set<string>,
+  locals: LocalBindings,
 ): RefFact[] {
   const enclosingByNode = new Map(
     symbols.map((entry) => [entry.node.id, entry.fact.qualifiedName]),
@@ -387,7 +393,7 @@ function collectRefs(
     const qualifier = truncate(capture(match, 'qualifier')?.text ?? null)
     if (
       kind === 'read' &&
-      !keepRead(name, qualifier, bound, importLocals, pack)
+      !keepRead(nameNode, qualifier, { bound, importLocals, locals }, pack)
     )
       continue
     const existing = byPosition.get(position)
@@ -421,12 +427,15 @@ function outranks(
   return Boolean(qualifier) && !existing.qualifier
 }
 
-/** Positions of names bound by `@import.*` / `@reexport.*` captures; refs there are the binding itself. */
+/** Positions of names bound by `@import.*`, `@reexport.*` and `@local.name` captures; refs there are the binding itself. */
 function bindingPositions(matches: QueryMatch[]): Set<string> {
   const positions = new Set<string>()
   for (const match of matches) {
     for (const { name, node } of match.captures) {
-      if (!/^(import|reexport)\.(name|alias|default|namespace)$/.test(name))
+      if (
+        !/^(import|reexport)\.(name|alias|default|namespace)$/.test(name) &&
+        name !== 'local.name'
+      )
         continue
       positions.add(
         `${node.startPosition.row + 1}:${node.startPosition.column + 1}`,
@@ -436,17 +445,67 @@ function bindingPositions(matches: QueryMatch[]): Set<string> {
   return positions
 }
 
+/** What the file binds, for deciding which `read` refs to keep. */
+type Bindings = {
+  /** Imports and top-level declarations of the file. */
+  bound: Set<string>
+  importLocals: Set<string>
+  locals: LocalBindings
+}
+
+/**
+ * Whether a value use is stored. A qualified read is kept when its root is an import (or the
+ * pack's `keepRead` accepts it). A bare read is kept when the file binds the name; in packs
+ * with `freeReadScopes`, when no enclosing scope binds it locally, since such a name is a
+ * package-level declaration, possibly in another file.
+ */
 function keepRead(
-  name: string,
+  nameNode: Node,
   qualifier: string | null,
-  bound: Set<string>,
-  importLocals: Set<string>,
+  { bound, importLocals, locals }: Bindings,
   pack: ResolvedPack,
 ): boolean {
-  if (qualifier && importLocals.has(qualifier.split(/[.:]/)[0] ?? ''))
-    return true
-  if (!qualifier && bound.has(name)) return true
+  const name = nameNode.text
+  if (qualifier) {
+    if (importLocals.has(qualifier.split(/[.:]/)[0] ?? '')) return true
+    return pack.keepRead?.(name) ?? false
+  }
+  if (pack.freeReadScopes)
+    return name !== '_' && !isBoundLocally(nameNode, locals)
+  if (bound.has(name)) return true
   return pack.keepRead?.(name) ?? false
+}
+
+/** Names bound by `@local.name` captures, per enclosing `freeReadScopes` node id. */
+type LocalBindings = Map<number, Set<string>>
+
+function localBindings(
+  matches: QueryMatch[],
+  pack: ResolvedPack,
+): LocalBindings {
+  const scopes = new Set(pack.freeReadScopes ?? [])
+  const bindings: LocalBindings = new Map()
+  if (scopes.size === 0) return bindings
+  for (const match of matches) {
+    for (const { name, node } of match.captures) {
+      if (name !== 'local.name') continue
+      let scope = node.parent
+      while (scope && !scopes.has(scope.type)) scope = scope.parent
+      if (!scope) continue
+      const names = bindings.get(scope.id) ?? new Set<string>()
+      names.add(node.text)
+      bindings.set(scope.id, names)
+    }
+  }
+  return bindings
+}
+
+/** True when an enclosing scope (or one it is nested in) binds the name locally. */
+function isBoundLocally(node: Node, locals: LocalBindings): boolean {
+  for (let scope = node.parent; scope; scope = scope.parent) {
+    if (locals.get(scope.id)?.has(node.text)) return true
+  }
+  return false
 }
 
 function isInside(node: Node, types: Set<string>): boolean {

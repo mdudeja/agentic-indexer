@@ -37,7 +37,7 @@ describe('serve over stdio', () => {
     client = new Client({ name: 'test', version: '0' })
     await client.connect(transport)
 
-    expect((await client.listTools()).tools).toHaveLength(7)
+    expect((await client.listTools()).tools).toHaveLength(8)
     const first = await client.callTool({
       name: 'references',
       arguments: { target: 'src/lib/math.ts#add' },

@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { nameTerms, toFtsQuery } from './fts'
 import {
   dirty,
+  embeddings,
   files,
   imports,
   INDEX_DDL,
@@ -11,14 +12,18 @@ import {
   PERSISTENT_DDL,
   refs,
   SCHEMA_VERSION,
+  summaries,
   symbols,
   toolUsage,
   watcher,
   type DirtyMark,
+  type EmbeddingRow,
   type FileFacts,
   type FileRow,
   type ImportRow,
   type RefRow,
+  type SummaryOutcome,
+  type SummaryRow,
   type SymbolRow,
   type WatcherRow,
 } from './schema'
@@ -252,7 +257,7 @@ export class IndexStore {
           nameTerms(row.name),
           row.qualifiedName,
           row.signature ?? '',
-          row.docstring ?? '',
+          row.docstring ?? this.summaryOf(row.contentHash) ?? '',
           filePath,
         )
     })
@@ -407,6 +412,15 @@ export class IndexStore {
       .all() as { name: string; language: string; n: number }[]
   }
 
+  /** Every distinct (importing file, module specifier) pair. */
+  importSources(): { filePath: string; sourceModule: string }[] {
+    return this.db
+      .query(
+        'SELECT DISTINCT file_path AS filePath, source_module AS sourceModule FROM imports ORDER BY file_path',
+      )
+      .all() as { filePath: string; sourceModule: string }[]
+  }
+
   /** All symbols (for map summaries). */
   allSymbols(): SymbolRow[] {
     return this.select(symbols, 'ORDER BY file_path, start_line')
@@ -442,6 +456,138 @@ export class IndexStore {
       )
       .all(query, limit)
       .map((row) => fromDb(symbols, row) as SymbolSearchHit)
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Add-on data (persistent, keyed by content): summaries and embeddings
+  // -------------------------------------------------------------------------------------------
+
+  /** Symbols without a doc comment whose content has no stored summary attempt yet. */
+  symbolsWithoutSummary(): SymbolRow[] {
+    return this.select(
+      symbols,
+      `WHERE docstring IS NULL
+         AND content_hash NOT IN (SELECT content_hash FROM summaries)
+       ORDER BY file_path, start_line`,
+    )
+  }
+
+  /** The stored summary text for a declaration's content, if one was generated. */
+  summaryOf(contentHash: string): string | null {
+    const row = this.db
+      .query('SELECT summary FROM summaries WHERE content_hash = ?')
+      .get(contentHash) as { summary: string | null } | null
+    return row?.summary ?? null
+  }
+
+  /** Stores a summary attempt and makes the summary searchable for symbols with that content. */
+  saveSummary(row: SummaryRow): void {
+    this.write(() => {
+      this.db
+        .query(
+          `INSERT INTO summaries (content_hash, summary, outcome, model, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (content_hash) DO UPDATE SET
+             summary = excluded.summary, outcome = excluded.outcome,
+             model = excluded.model, created_at = excluded.created_at`,
+        )
+        .run(...toParams(summaries, row))
+      if (row.summary === null) return
+      this.db
+        .query(
+          `UPDATE symbols_fts SET docstring = ?
+            WHERE rowid IN (SELECT id FROM symbols WHERE content_hash = ? AND docstring IS NULL)`,
+        )
+        .run(row.summary, row.contentHash)
+    })
+  }
+
+  /** Summary rows by outcome, counting only content that is currently indexed. */
+  summaryCounts(): Record<SummaryOutcome, number> {
+    const rows = this.db
+      .query(
+        `SELECT outcome, count(*) AS n FROM summaries
+          WHERE content_hash IN (SELECT content_hash FROM symbols)
+          GROUP BY outcome`,
+      )
+      .all() as { outcome: SummaryOutcome; n: number }[]
+    const counts = { ok: 0, skip: 0, rejected: 0 }
+    for (const row of rows) counts[row.outcome] = row.n
+    return counts
+  }
+
+  /** Text hashes that already have an embedding for `model`. */
+  embeddedHashes(model: string): Set<string> {
+    const rows = this.db
+      .query('SELECT text_hash AS h FROM embeddings WHERE model = ?')
+      .all(model) as { h: string }[]
+    return new Set(rows.map((row) => row.h))
+  }
+
+  /** Every stored vector for `model`. */
+  embeddingsFor(model: string): { textHash: string; vector: Float32Array }[] {
+    const rows = this.db
+      .query(
+        'SELECT text_hash AS textHash, vector FROM embeddings WHERE model = ?',
+      )
+      .all(model) as { textHash: string; vector: Uint8Array }[]
+    return rows.map((row) => ({
+      textHash: row.textHash,
+      vector: new Float32Array(
+        row.vector.buffer.slice(
+          row.vector.byteOffset,
+          row.vector.byteOffset + row.vector.byteLength,
+        ),
+      ),
+    }))
+  }
+
+  saveEmbeddings(rows: EmbeddingRow[]): void {
+    if (rows.length === 0) return
+    this.write(() => {
+      for (const row of rows)
+        this.db
+          .query(
+            `INSERT OR REPLACE INTO embeddings (text_hash, model, vector, created_at)
+             VALUES (?, ?, ?, ?)`,
+          )
+          .run(...toParams(embeddings, row))
+    })
+  }
+
+  /**
+   * Deletes summaries whose content is no longer indexed, once they are older than
+   * `olderThan` (so switching branches back and forth does not pay for regeneration).
+   * Embeddings are pruned by the caller, which knows which texts are current.
+   */
+  pruneSummaries(olderThan: number): number {
+    return this.write(
+      () =>
+        this.db
+          .query(
+            `DELETE FROM summaries WHERE created_at < ?
+               AND content_hash NOT IN (SELECT content_hash FROM symbols)`,
+          )
+          .run(olderThan).changes,
+    )
+  }
+
+  /** Deletes embeddings of `model` older than `olderThan` whose text hash is not in `keep`. */
+  pruneEmbeddings(model: string, keep: Set<string>, olderThan: number): number {
+    const stale = (
+      this.db
+        .query(
+          'SELECT text_hash AS h FROM embeddings WHERE model = ? AND created_at < ?',
+        )
+        .all(model, olderThan) as { h: string }[]
+    ).filter((row) => !keep.has(row.h))
+    this.write(() => {
+      for (const row of stale)
+        this.db
+          .query('DELETE FROM embeddings WHERE text_hash = ? AND model = ?')
+          .run(row.h, model)
+    })
+    return stale.length
   }
 
   // -------------------------------------------------------------------------------------------

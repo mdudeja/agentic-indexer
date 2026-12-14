@@ -28,6 +28,7 @@ export const FAKE_EXTRACTOR: Extractor = {
           nameCol: fn.index + 10,
           signature: line.trim(),
           docstring: null,
+          contentHash: `h-${line.trim()}`,
           exported: true,
         })
       }

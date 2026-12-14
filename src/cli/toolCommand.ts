@@ -97,10 +97,12 @@ export async function toolCommand(
 ): Promise<number> {
   const { cwd, input } = parseToolArgs(tool, argv)
   const ctx = await openWorkspaceIndex(cwd ?? process.cwd())
+  const tc = createToolContext(ctx)
   try {
-    console.log(await runTool(tool, createToolContext(ctx), input))
+    console.log(await runTool(tool, tc, input))
     return 0
   } finally {
+    await tc.addons.stop()
     ctx.store.close()
   }
 }

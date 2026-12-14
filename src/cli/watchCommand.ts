@@ -18,6 +18,10 @@ export async function watchCommand(options: { cwd: string }): Promise<number> {
       console.log(
         `fresh indexed=${report.indexed.length} removed=${report.removed.length}`,
       ),
+    onEnriched: (report) =>
+      console.log(
+        `enriched summaries=${report.summaries?.ok ?? 0} embeddings=${report.embeddings?.embedded ?? 0}`,
+      ),
   })
   if (session.watcher.currentRole === 'follower') console.log('role follower')
 

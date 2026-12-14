@@ -91,6 +91,34 @@ describe('doctor oracles', () => {
     ])
   })
 
+  test('Go: names in top-level const/var/type groups, not groups inside functions', () => {
+    const source = [
+      'package x',
+      'const (',
+      '\tactionRoleEnded audit.Action = "role.ended"',
+      '\tMaxConns, minConns = 10, 1',
+      '',
+      '\t// a comment',
+      '\t_ = 0',
+      ')',
+      'var (',
+      '\tErrClosed = errors.New("closed")',
+      ')',
+      'func f() {',
+      '\tvar (',
+      '\t\tlocal = 1',
+      '\t)',
+      '}',
+    ].join('\n')
+    expect(names('x.go', source)).toEqual([
+      '3:actionRoleEnded:-',
+      '4:MaxConns:E',
+      '4:minConns:-',
+      '10:ErrClosed:E',
+      '12:f:-',
+    ])
+  })
+
   test('Rust: pub marks exports, including pub(crate) and const fn', () => {
     const source =
       'pub fn run() {}\nfn helper() {}\npub(crate) struct S;\npub const fn make() {}\npub const MAX: u8 = 1;\nimpl S {\n    pub async fn go(&self) {}\n}\nmod tests;\n'

@@ -19,6 +19,7 @@ export const pythonPack: LanguagePack = {
   grammar: 'python',
   queries: [python],
   docstringStyle: 'body-string',
+  docComment: { style: 'body-string', quote: '"""' },
   declarationWrappers: ['decorated_definition'],
   localScopes: ['function_definition', 'lambda'],
   ignoreRefsIn: ['import_statement', 'import_from_statement'],
