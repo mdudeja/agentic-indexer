@@ -6,8 +6,7 @@ import { firstFile, normalise, pathKind } from './fsProbe'
 const SOURCE_ROOTS = ['', 'src']
 
 /**
- * Resolves Python imports statically, the part of v1's `PythonImportResolver` that needs no
- * interpreter: relative imports (`.mod`, `..pkg.mod`) from the importing file's package, and
+ * Resolves Python imports statically, without an interpreter: relative imports (`.mod`, `..pkg.mod`) from the importing file's package, and
  * absolute imports from the workspace root or `src/`. A module is `mod.py`, `mod.pyi` or
  * `mod/__init__.py`; a directory without `__init__.py` is a namespace package. Anything else
  * is treated as an external (installed or standard-library) module.

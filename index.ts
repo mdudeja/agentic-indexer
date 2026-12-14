@@ -36,8 +36,7 @@ Common options:
 
 doctor options:
   --json            Print the report as JSON (also for index)
-  --v1-db <path>    Check a v1 index database instead of the v2 index
-  --no-refresh      Check the v2 index as stored, without updating it first
+  --no-refresh      Check the index as stored, without updating it first
   --examples <n>    Examples shown per failing target (default 10)
 
 enrich options:
@@ -74,7 +73,6 @@ async function main(argv: string[]): Promise<number> {
     args: rest,
     options: {
       cwd: { type: 'string' },
-      'v1-db': { type: 'string' },
       'no-refresh': { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       examples: { type: 'string' },
@@ -98,7 +96,6 @@ async function main(argv: string[]): Promise<number> {
     case 'doctor':
       return doctorCommand({
         cwd,
-        v1Db: values['v1-db'],
         json: values.json,
         noRefresh: values['no-refresh'],
         examples: parsePositiveInt(values.examples, 10),

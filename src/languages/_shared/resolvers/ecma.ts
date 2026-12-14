@@ -9,8 +9,7 @@ import type { ResolvedImport, ResolveImportContext } from '../../types'
  * Resolves JS/TS import specifiers the way the project's compiler would: the nearest
  * `tsconfig.json`/`jsconfig.json` (following `extends`, `paths` and solution-style
  * `references`) with `ts.resolveModuleName`, then `Bun.resolveSync` for anything TypeScript
- * does not resolve (assets such as `.css`, plain JS projects). Ported from v1's
- * `TypescriptImportResolver` and `BunImportResolver`.
+ * does not resolve (assets such as `.css`, plain JS projects).
  */
 export function resolveEcmaImport(
   specifier: string,

@@ -16,7 +16,7 @@ export type CheckResult = {
   notes: string[]
 }
 
-/** Minimum recall targets from the plan's *Verification* section. */
+/** Minimum recall targets (see *Doctor* in AGENTS.md). */
 export const EXPORT_RECALL_TARGET = 0.99
 export const USAGE_RECALL_TARGET = 0.97
 

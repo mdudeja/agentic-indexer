@@ -31,7 +31,7 @@ type Message = {
 }
 
 /**
- * A minimal Language Server Protocol client over stdio (adapted from v1's `LspClient`).
+ * A minimal Language Server Protocol client over stdio.
  * Readiness is tracked from the server's own signals (work-done progress and
  * rust-analyzer's `experimental/serverStatus`) and awaited as events, never polled.
  */

@@ -1,35 +1,16 @@
-# AGENTS.md: Agentic Indexer v2
+# AGENTS.md: Agentic Indexer
 
-Guidance for AI agents and people working in this repository. Read this before you change code.
+Guidance for AI agents and people working on this repository. Read this before you change code. For installing and using the indexer, see [README.md](README.md).
 
 ## What this project is
 
 Agentic Indexer builds a symbol-level index of a codebase and serves it over MCP (and the same tools as a CLI). Agents use it to find definitions, usages, call graphs and file outlines without reading whole files.
 
-v2 replaces v1 completely. The full design and the reasons for it are in [docs/plans/base_plan.md](docs/plans/base_plan.md). **The plan is the source of truth.** If code, this file and the plan disagree, follow the plan. If you need to depart from it, update the plan in the same change and say why.
-
-### Status
-
-v2 is being built phase by phase (see *Phases* in the plan). Directories listed below may not exist yet. Before you start a task, check which phase it belongs to, and don't build ahead of the current phase unless asked.
-
-Done:
-- Phase 1: scaffold, inventory, `doctor`, v1 baselines in [docs/baselines.md](docs/baselines.md).
-- Phase 2: store, `indexFile`, `ensureFresh`, watcher leader, `index`/`watch` commands, `doctor` on the v2 store.
-- Phase 3: generic extractor, language packs (JS, JSX, TS, TSX, Python, Go, Rust + 22 baseline languages), import resolvers, conformance suite.
-- Phase 4: query-time resolution (`core/resolve.ts`), the seven tools, MCP server and `serve`, CLI parity, config reloading.
-- Phase 5: add-ons (LSP on demand, summaries, embeddings, background enrichment, `enrich`) and the `analyze` tool.
-
-### v1 is a read-only reference
-
-v1 lives at `../agentic_indexer_mcp`.
-
-- Never edit it.
-- Copy only the modules listed in the plan's *Reused from v1* table, and adapt them to v2 paths and interfaces as you copy them.
-- Do not bring over v1's architecture: no adapters, call-site or call-edge resolvers, enhancers, pipeline steps, builtins lists or migrations.
+The index exists so that agents stop falling back to grep, cat and sed. It only achieves that if its answers match the code on disk, every time. Most rules below follow from that: an answer that is wrong once teaches the agent not to trust the tool.
 
 ## Design rules
 
-These come from the plan's design principles. Every change must keep them true.
+Every change must keep these true. If a change needs to break one, discuss it first and update this file in the same change.
 
 1. **The index is a cache of the working tree.** Every tool handler runs through `ensureFresh(scope)` before it reads the store. No tool answers from a row it has not checked against disk.
 2. **Store only per-file facts.** Rows in `symbols`, `refs` and `imports` describe one file. Cross-file links (which symbol a reference points to) are resolved at query time in `core/resolve.ts` and are never stored. Re-indexing one file must never be able to make another file's rows wrong.
@@ -54,7 +35,7 @@ src/
                pathClasses.ts generated / test / entry-point paths from config globs
                textSearch.ts  live text/regex search on disk (ripgrep or in-process)
                doctor/        index correctness checks (the regression gate):
-                              IndexReader interface, regex oracles, checks, v1 reader
+                              IndexReader interface, regex oracles, checks
   languages/   index.ts (pack lists, defaultRegistry), registry.ts (PackRegistry = Extractor),
                types.ts (LanguagePack, capture vocabulary), baseline.ts (upstream-only packs)
                <lang>/{pack.ts, <lang>.scm}
@@ -85,7 +66,6 @@ tests/         bun tests mirroring src/. helpers/: tempWorkspace (throwaway work
                to move mtimes out of the racy window), waiting (EventLog: await hook
                events instead of sleeping). languages/: pack conformance suite, with
                fixtures/<lang>/{source files, expected.json}, plus resolver and registry tests
-docs/          plan, baselines
 ```
 
 ## Store
@@ -184,17 +164,15 @@ bun run index.ts serve --cwd <workspace>      # MCP server on stdio
 bun run index.ts <tool> <arg> --cwd <ws>      # any tool, e.g. `references src/a.ts#Foo`
 bun run index.ts index --cwd <workspace>      # bring the index up to date
 bun run index.ts watch --cwd <workspace>      # run the watcher (leader or follower)
-bun run index.ts doctor --cwd <workspace>     # refresh, then check the v2 index
+bun run index.ts doctor --cwd <workspace>     # refresh, then check the index
 bun run index.ts enrich --dry-run --cwd <ws>  # count model calls for summaries/embeddings
 
-# unHussle must not be written to: keep the v2 index outside it.
-IDXR_DATA_DIR=/tmp/unhussle-v2 bun run index.ts init --cwd ../../ECN/unHussle
-IDXR_DATA_DIR=/tmp/unhussle-v2 bun run index.ts doctor --cwd ../../ECN/unHussle
-# v1 baseline (read-only):
-bun run index.ts doctor --cwd ../../ECN/unHussle --v1-db ../../ECN/unHussle/.agentic/index/symbols.db
+# Index a repository without writing anything into it: keep the data directory elsewhere.
+IDXR_DATA_DIR=/tmp/other-repo-index bun run index.ts init --cwd ../other-repo
+IDXR_DATA_DIR=/tmp/other-repo-index bun run index.ts doctor --cwd ../other-repo
 ```
 
-v2 keeps its files (`config.json`, `config.schema.json`, `index.db`, `logs/`) in `<workspace>/.agentic/indexer/`, apart from v1's files in `.agentic/`. `IDXR_DATA_DIR` moves them anywhere else. Environment variables are documented in `.env.template`.
+The indexer keeps its files (`config.json`, `config.schema.json`, `index.db`, `logs/`) in `<workspace>/.agentic/indexer/`. `IDXR_DATA_DIR` moves them anywhere else. Environment variables are documented in `.env.template`.
 
 Install and environment: there is no build. `index.ts` is executable with the shebang `#!/usr/bin/env -S bun --no-env-file`, and `package.json`'s `bin` points at it, so `bun link` exposes the live source as `agentic-indexer`. At startup the CLI loads the per-user env file (`~/.config/agentic-indexer/.env`, or `$XDG_CONFIG_HOME/...`, or `IDXR_ENV_FILE`; `src/config/userEnv.ts`). Variables already set win, and a workspace's `.env` is never read. Read environment variables when they are used, not at module load, or the user file cannot affect them.
 
@@ -202,26 +180,40 @@ Config: `init` writes `config.json` with every setting and `"$schema": "./config
 
 ### Doctor
 
-- `doctor` exits 1 when any target fails, and prints examples for each failing target.
-- Its ground truth comes from regex oracles in `src/core/doctor/oracles.ts`, deliberately independent of tree-sitter and the packs. This is the one place where per-language code outside `src/languages/` is allowed. When you add a first-class language, add an oracle too, with all four parts:
+`doctor` is the regression gate for indexing and resolution. It refreshes the index, checks it against the working tree, exits 1 when any target fails, and prints examples for each failing target. The targets (`src/core/doctor/checks.ts`):
+
+- 0 ghost files (indexed but gone from disk), 0 files missing from the index, 0 hash mismatches, 0 symbols at the wrong line, 0 re-extract diffs (stored rows that the current extractor would produce differently).
+- 0 source files without symbols where the oracle finds declarations.
+- Exported-declaration recall ≥ 99%.
+- Usage recall ≥ 97%.
+
+How the numbers are measured:
+
+- **Ground truth comes from outside the index.** Declarations are found by regex oracles in `src/core/doctor/oracles.ts`, deliberately independent of tree-sitter and the packs, so the extractor is never graded against itself. This is the one place where per-language code outside `src/languages/` is allowed. When you add a first-class language, add an oracle too, with all four parts:
   - declarations (exported or not, members marked);
   - module references (import paths, names imported by name, namespace bindings);
   - whether directories are packages;
   - an extension list.
-- Usage recall counts a file as a text user only when it reaches the symbol through its defining module: by name, as `ns.Name`, or the same Go package. See *How the numbers are measured* in `docs/baselines.md`.
+- **Wrong line:** in files whose hash matches, a symbol counts as wrong if its name is not on its recorded line.
+- **Usage recall** is counted over (symbol, file) pairs.
+  - Targets are exported top-level declarations found by the oracle. Members (Go receiver functions, functions inside Rust `impl`) are left out, because they are never used by bare name.
+  - The text side is every first-class file that uses the symbol by text alone, checked with regexes (`oracles.ts`, `textScan.ts`), never with the index. The file is in the same language family, mentions the name as a whole word, does not declare the name itself, and either shares the symbol's Go package or imports the defining module in a way that reaches the name: by name (`import { add } from './lib'`, `from m import add`, `use m::{add}`) or as a namespace used as `ns.add`.
+  - A module counts as imported when an import path's last segment is the defining file's stem or its directory (barrels, index files, packages). Go import paths must also end with the definition's last two directories.
+  - Plain word matches are not used: they count object keys, strings, comments and same-named symbols as usages.
+  - The index side is the `references` answer: linked usages and importing files. Same-name-only matches are reported separately and do not count.
 - Never tune an oracle to make the index look better. Change one only when it misreads real source, and add a test case when you do.
 
-`../../ECN/unHussle` is the main real-world test bed (TS/TSX UI, Rust `src-tauri`). Read it but don't modify it.
+Run `doctor` on real repositories, not only on this one: at least one TS/TSX codebase, plus one for each language your change touches. Use `IDXR_DATA_DIR` to keep the index outside repositories you must not write to.
 
 ## Working rules
 
-1. **Bun only.** Use `bun` and `bunx`, never npm, yarn or node. Add dependencies with `bun add` / `bun add -d`, never by editing `package.json` by hand. Keep `typescript` on 5.x: the v1 import resolvers need its JS API, which TypeScript 7 removed. Before you write a helper, check whether Bun's built-ins (`Bun.file`, `Bun.hash`, `Bun.Glob`, `bun:sqlite`, `Bun.spawn`) or an existing dependency already does it.
+1. **Bun only.** Use `bun` and `bunx`, never npm, yarn or node. Add dependencies with `bun add` / `bun add -d`, never by editing `package.json` by hand. Keep `typescript` on 5.x: the TS/JS import resolver needs its JS API, which TypeScript 7 removed. Before you write a helper, check whether Bun's built-ins (`Bun.file`, `Bun.hash`, `Bun.Glob`, `bun:sqlite`, `Bun.spawn`) or an existing dependency already does it.
 2. **No sleeps or polling waits.** Do not use `Bun.sleep` to wait for state. Wait on the actual event, or check state on demand. In tests, await hook events with `EventLog.waitFor` (tests/helpers/waiting.ts).
 3. **Early returns.** Write `if (!cond) return` and continue, rather than nesting the body under `if (cond)`.
 4. **Don't repeat code.** Look for existing code before writing new code, and refactor shared logic into one place. The lookup should happen in this order - language features, existing code in this repo or dependencies, and only then write new code.
 5. **Paths.** Store and return paths relative to the workspace, using `/` as the separator. Resolve them through the helpers in `src/utils/paths.ts`.
 6. **Configuration and secrets.** Read settings from config or `process.env` (`IDXR_*` variables, documented in `.env.template`). API keys come from the environment only (the shell, or the per-user env file) and are never written to the config file or kept in a repository.
-7. **Tests with every change.** Add or update tests in the same change. Correctness changes to indexing or resolution must also keep `doctor` at its targets on unHussle (see *Verification* in the plan).
+7. **Tests with every change.** Add or update tests in the same change. Correctness changes to indexing or resolution must also keep `doctor` at its targets on real repositories (see *Doctor*).
 8. **Before finishing:** run `bun run lint` and `bun run test`, and report any failure with its output.
 9. **Formatting:** Prettier with single quotes, no semicolons and trailing commas (`.prettierrc`). Strict TypeScript (`tsconfig.json`). Keep existing doc comments when you edit code.
 10. **Keep functions small, focussed and pure.** Document what a function does, not how it does it. If a function becomes too complex, break it into smaller helper functions with clear responsibilities.

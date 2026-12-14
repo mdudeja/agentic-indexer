@@ -7,7 +7,7 @@ import { ConfigSchema, type Config } from './schema'
 export type Workspace = {
   /** Canonical absolute path of the workspace root. */
   root: string
-  /** Absolute path of the directory holding v2's config, index and logs. */
+  /** Absolute path of the directory holding the config, index and logs. */
   dataDir: string
   config: Config
 }
@@ -18,7 +18,7 @@ export class ConfigError extends Error {
 }
 
 /**
- * Returns the directory where v2 keeps its config, index and logs: `<root>/.agentic/indexer`
+ * Returns the directory where the indexer keeps its config, index and logs: `<root>/.agentic/indexer`
  * by default. `IDXR_DATA_DIR` (absolute) moves it out of the workspace, e.g. to index a
  * repository that must not be written to.
  */

@@ -5,7 +5,7 @@ import type { Workspace } from 'src/config/workspace'
 import { isNotFound } from 'src/utils/fs'
 import { isInsideRoot, toPosix } from 'src/utils/paths'
 
-/** Patterns excluded in every workspace, whatever the config says: git internals and v2's own data directory (its writes would otherwise feed the watcher). */
+/** Patterns excluded in every workspace, whatever the config says: git internals and the indexer's own data directory (its writes would otherwise feed the watcher). */
 export function alwaysIgnoredPatterns(ws: Workspace): string[] {
   if (!isInsideRoot(ws.root, ws.dataDir)) return ['.git/']
   return ['.git/', `/${toPosix(relative(ws.root, ws.dataDir))}/`]

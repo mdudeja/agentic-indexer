@@ -222,7 +222,7 @@ describe('ensureFresh: repo scope with a live watcher', () => {
   })
 })
 
-describe('doctor on the v2 store', () => {
+describe('doctor on the store', () => {
   test('a freshly reconciled index passes every target', async () => {
     t = await createTempIndex(
       {

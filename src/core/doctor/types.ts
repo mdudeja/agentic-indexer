@@ -1,4 +1,4 @@
-/** Status of a file in an index. v1 has no status column, so its files read as `indexed`. */
+/** Status of a file in the index. */
 export type IndexedFileStatus =
   'indexed' | 'text_only' | 'parse_error' | 'skipped'
 
@@ -15,7 +15,7 @@ export type IndexedSymbolInfo = {
   exported: boolean
 }
 
-/** Read-only view of an index, just enough for `doctor`. Implemented once for the v1 database (baselines) and once for the v2 store. */
+/** Read-only view of an index, just enough for `doctor`. Implemented by the store (`StoreIndexReader`) and by test fakes. */
 export interface IndexReader {
   /** Shown in the report header. */
   readonly label: string
@@ -33,7 +33,7 @@ export interface IndexReader {
   }): Promise<Set<string>>
   /** Hashes file content the same way the index does, so hashes can be compared. */
   hashContent(bytes: Uint8Array): string
-  /** Re-extracts a file with the current extractor and returns the number of rows that differ from the stored ones. Absent when the index cannot be re-extracted (v1). */
+  /** Re-extracts a file with the current extractor and returns the number of rows that differ from the stored ones. Absent when the index cannot be re-extracted. */
   reextractDiff?(path: string): Promise<number>
   close(): void
 }
@@ -48,7 +48,7 @@ export type Declaration = {
   member?: boolean
 }
 
-/** Pass/fail result of one target from the plan's *Verification* section. */
+/** Pass/fail result of one doctor target (see *Doctor* in AGENTS.md). */
 export type TargetResult = {
   id: string
   label: string

@@ -54,7 +54,7 @@ describe('cli', () => {
     expect(unknown.exitCode).toBe(1)
     expect(unknown.stderr).not.toContain('    at ')
 
-    const bad = await cli('doctor', '--examples', 'x', '--v1-db', 'x.db')
+    const bad = await cli('doctor', '--examples', 'x')
     expect(bad.stderr.trim()).toBe('Expected a positive integer, got "x".')
   })
 
@@ -84,7 +84,7 @@ describe('cli', () => {
     expect((await cli('index', '--cwd', ws.root)).exitCode).toBe(0)
   })
 
-  test('index builds the v2 index and doctor passes on it', async () => {
+  test('index builds the index and doctor passes on it', async () => {
     ws = await createTempWorkspace(
       { 'README.md': '# hi\n', 'logo.png': new Uint8Array([0, 1]) },
       { git: true, init: true },

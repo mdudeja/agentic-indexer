@@ -8,7 +8,7 @@ import type { IndexedFileInfo, IndexedSymbolInfo, IndexReader } from './types'
 type Target = { filePath: string; name: string }
 
 /**
- * Doctor's view of the v2 store. Usages come from query-time resolution (`core/resolve.ts`),
+ * Doctor's view of the store. Usages come from query-time resolution (`core/resolve.ts`),
  * the same answer the `references` tool gives: linked usages and importing files count,
  * same-name references that could not be linked are reported separately.
  */
@@ -21,7 +21,7 @@ export class StoreIndexReader implements IndexReader {
     private readonly ctx: IndexContext,
     resolver?: Resolver,
   ) {
-    this.label = `v2 index (${indexDbPath(ctx.ws)}, extractor ${ctx.extractor.version})`
+    this.label = `index (${indexDbPath(ctx.ws)}, extractor ${ctx.extractor.version})`
     this.resolver = resolver ?? new Resolver(ctx)
   }
 
