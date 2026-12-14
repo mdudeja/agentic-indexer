@@ -22,7 +22,15 @@ export interface IndexReader {
   listFiles(): IndexedFileInfo[]
   symbolsInFile(path: string): IndexedSymbolInfo[]
   /** Files (other than the defining file) that the index says use the symbol, as its "find usages" answer would report them. */
-  usageFiles(target: { filePath: string; name: string }): Set<string>
+  usageFiles(target: {
+    filePath: string
+    name: string
+  }): Set<string> | Promise<Set<string>>
+  /** Files with a same-name reference the index could not link to the symbol (reported separately). */
+  nameOnlyFiles?(target: {
+    filePath: string
+    name: string
+  }): Promise<Set<string>>
   /** Hashes file content the same way the index does, so hashes can be compared. */
   hashContent(bytes: Uint8Array): string
   /** Re-extracts a file with the current extractor and returns the number of rows that differ from the stored ones. Absent when the index cannot be re-extracted (v1). */
@@ -36,6 +44,8 @@ export type Declaration = {
   /** 1-based. */
   line: number
   exported: boolean
+  /** A method or other member (Go receiver functions, functions inside Rust `impl`): never used by bare name, so not a usage target. */
+  member?: boolean
 }
 
 /** Pass/fail result of one target from the plan's *Verification* section. */

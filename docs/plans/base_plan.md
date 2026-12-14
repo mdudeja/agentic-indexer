@@ -54,7 +54,11 @@ src/
 - `watcher(pid, started_at, heartbeat_at, ready)`: the single leader row (see Freshness).
 
 ### Freshness (`core/freshness.ts`)
-- `ensureFresh(scope)` wraps every tool handler. File scope: stat, compare size+mtime, re-hash and re-index if changed. Repo scope: reconcile inventory vs `files` (add, change, delete), skipped when the watcher leader reports clean.
+- `ensureFresh(scope)` wraps every tool handler. File scope: stat, compare size+mtime, re-hash and re-index if changed. Repo scope: reconcile inventory vs `files` (add, change, delete).
+  - **Deviation (Phase 4):** tool calls never skip the reconcile, even when the watcher leader reports clean. The `serve` end-to-end test showed why: an edit made milliseconds before a query is not yet a dirty mark (inotify latency plus the debounce), so trusting the leader answered from a stale row and broke principle 1.
+  - The reconcile is a `git ls-files` plus a stat per file: 4–6 ms with nothing changed on unHussle (554 files) and volunteer_management (395 files).
+  - Dirty marks are still written and trusted, but only by the watcher's own pre-warm passes (`trustWatcher`). Their value is that the tool's reconcile rarely finds anything to re-index.
+  - If very large repos need it, the reconcile could compare directory mtimes before listing files.
 - Inventory (`core/inventory.ts`, built in Phase 1) from `git ls-files -co --exclude-standard` via `Bun.spawn`, falling back to a directory walk that honours nested `.gitignore` files through the `ignore` package; config `ignore_patterns` (gitignore syntax) applied on top. Symlinks are not followed. Binary (NUL sniff) and oversized files are recorded as `skipped`.
 - Large backlogs (branch switch) are indexed within a time budget; the answer carries a footer naming pending files, which are covered by text search meanwhile.
 - Size+mtime is trusted only outside a 2 s "racy" window before the last index time (git's rule), so a same-size edit in the same mtime tick is still caught by re-hashing. A new mtime with an unchanged hash only updates the stat.
@@ -102,7 +106,14 @@ src/
 ### Query-time resolution (`core/resolve.ts`)
 - Usages of a symbol = `refs` by name (and aliases from `imports`), each classified: **same file**, **imported** (binding resolves to the defining file, following re-export chains), **member by name**, or **name only**. Files without symbol support contribute labelled text matches.
 - Import resolution runs here, through the pack's `resolveImport`, memoised per process by `(importing directory, specifier)`. The memo is invalidated when a freshness pass adds or removes files, or a tsconfig/go.mod/Cargo.toml changes. To find the importers of file X, only imports whose specifier could name X are resolved: last path segment or module name equals X's basename, or the directory name for index/mod/__init__ files.
-- Callees = `call` refs inside a symbol, resolved through local definitions then import bindings; otherwise external.
+- Callees = `call`/`new`/`jsx` refs inside a symbol. Each is resolved through, in order:
+  - declarations visible from the caller (top-level, or nested in the caller's own chain; members of other types never match);
+  - import bindings (named, default, namespace; re-exports followed);
+  - the same Go package;
+  - `this`/`self` members of the owner.
+  Anything else is `external` (resolves outside the workspace) or `unresolved` (methods on local values). `graph` hides unresolved callees behind a count by default.
+- Default exports are found by reading the declaration line (`export default …` or `export default Name`). There is no stored flag, so it stays a per-file fact.
+- A namespace import (`import * as m`, a Go or Python module import) counts as an importer of a symbol only when a reference actually goes through it (`m.symbol`). Without this rule, every symbol of a module listed every namespace importer of that module.
 
 ### Tools (MCP and CLI share one implementation)
 | Tool | Replaces | Behaviour |
@@ -169,10 +180,23 @@ Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callE
    - Go: new `resolveImport` hook mapping import paths to package directories via `go.mod` module path; export = capitalised name.
    - Rust: new hook for `use`/`mod` paths within a crate (`Cargo.toml`, `mod.rs`/file modules); export = `pub`. unHussle's `src-tauri` is the test bed.
    - Other upstream-tagged languages run as baseline packs (definitions and references, no import resolution).
-4. **Resolution and tools**: `core/resolve.ts`, the seven tools, CLI parity, response conventions.
-   - Config changes while a watcher leader is live: today dirty-mode freshness never notices an edited `ignore_patterns`, because `config.json` is in the ignored data dir and each process reads config once at startup. The fix has two parts:
-     - Store an `inventory_fingerprint` (`ignore_patterns`) in `meta`. A mismatch forces a full reconcile, not a rebuild.
-     - `serve`/`watch` watch `config.json`, reload it, and reconcile when it changes.
+4. **Resolution and tools** (done)
+   - What's built:
+     - `core/resolve.ts` (Resolver: symbol lookup, memoised import resolution, classified usages, callees and callers, importers, dependents);
+     - `core/textSearch.ts` (ripgrep over the inventory's file list, or an in-process scan);
+     - the seven tools in `src/tools/` around one `runTool`, which validates input, ensures freshness, adds the trust footer and records `tool_usage`;
+     - the MCP server (`src/server/`, with `instructions`) and `serve`;
+     - CLI parity: every tool is also a command, with flags generated from its zod schema.
+   - Config changes while running:
+     - `meta.inventory_fingerprint` (`ignore_patterns`) forces a full reconcile when it changes, even on the watcher's trusted path.
+     - `serve` and `watch` watch `config.json`, reload it in the serial queue, and reopen (so rebuild) the store when a storage setting changed.
+   - The doctor's v2 reader measures the `references` answer: linked usages and importing files count, and same-name-only references are reported separately.
+   - The doctor's text side became module-aware, as agreed in review. A usage counts only when the file imports the defining module by name or as a namespace, or shares its Go package. Methods are excluded as targets.
+   - Every doctor target passes on unHussle (usage recall 99.9%, v1 70.7%), volunteer_management (98.7%), this repo and v1's repo (both 100%).
+   - Generated code (decided in review): it stays indexed and linked, because ignoring it hid the APIs hand-written code calls (sqlc queries) and made agents fall back to grep.
+     - `generated_patterns` (config; defaults cover `**/generated/**`, `*.gen.*`, `*.pb.go`, `*_pb2.py`, `*.g.dart` and similar) only affects queries. Symbol lookup prefers hand-written code, `search` fills its limit from hand-written files first, and `outline`/`map` list generated code last. Answers tag it `(generated)`.
+     - Changing the patterns never rebuilds the index.
+     - Ignored code is not labelled at call sites. An unindexed target cannot be told apart from any other unresolved call, so such calls stay `unresolved`.
 5. **Add-ons**: LSP on demand, summaries, embeddings; then `analyze`.
 6. **Docs**: keep `AGENTS.md` current with each phase; write `README.md` (install, MCP setup, tools, configuration).
 
@@ -183,7 +207,7 @@ Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callE
   - 0 ghost files (today 20), 0 files missing from the index (today 86), 0 hash mismatches (today 2), 0 symbols at the wrong line (today 18), 0 re-extract diffs
   - 0 source files without symbols where the oracle finds declarations (today 114)
   - exported-declaration recall ≥ 99% (today 87.0%)
-  - usage recall ≥ 97% vs word-boundary search over (symbol, file) pairs, remainder labelled as text mentions (today 54.1%)
+  - usage recall ≥ 97% over (symbol, file) pairs, against files that use the symbol by text: they mention the name and import its defining module by name or as a namespace (or share its Go package); remainder labelled as text mentions (v1 under the same measure: 70.7%). Plain word matches were the first baseline but count same-named symbols, keys and comments as usages, so the doctor was sharpened in Phase 4 (`docs/baselines.md`).
 - Freshness: edit, add, delete and rename files with no server running, then query; switch git branches; each answer must match disk on the first call.
 - Concurrency: three `serve` processes on one workspace while files change; no `database is locked`, one watcher leader.
 - Agent trial: run a set of navigation tasks on unHussle through the MCP only and count fallbacks to grep/sed/cat.

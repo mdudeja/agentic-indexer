@@ -2,8 +2,20 @@ import { join } from 'node:path'
 import type { Workspace } from 'src/config/workspace'
 import { isBinary, type ContentClass, type FileEntry } from 'src/core/inventory'
 import { mapLimit } from 'src/utils/async'
-import { findDeclarations, isFirstClassPath } from './oracles'
-import { containsWord, isSearchableName, mentionedNames } from './textScan'
+import {
+  findDeclarations,
+  isFirstClassPath,
+  isPackageLanguage,
+  moduleReferences,
+  type ModuleRef,
+} from './oracles'
+import {
+  bareMentions,
+  containsWord,
+  isSearchableName,
+  mentionedNames,
+  qualifiedMentions,
+} from './textScan'
 import type {
   Declaration,
   IndexedFileInfo,
@@ -98,23 +110,40 @@ export function findStaleSymbols(
   })
 }
 
-/** Pass 2: for each name, the first-class text files that mention it as a whole identifier. */
+/** What pass 2 learns: which files mention each name, and which modules each file refers to. */
+export type MentionScan = {
+  mentions: Map<string, Set<string>>
+  modulesByFile: Map<string, ModuleRef[]>
+  /** `qualifier.name` pairs per file, for names of interest (Go cross-package use is always qualified). */
+  qualifiedByFile: Map<string, Set<string>>
+  /** Names used unqualified per file (Go same-package use is always unqualified). */
+  bareByFile: Map<string, Set<string>>
+}
+
+/** Pass 2: for each name, the first-class text files that mention it as a whole identifier, plus each file's module references. */
 export async function collectMentions(
   ws: Workspace,
   scans: ScannedFile[],
   names: ReadonlySet<string>,
-): Promise<Map<string, Set<string>>> {
+): Promise<MentionScan> {
   const mentions = new Map<string, Set<string>>()
+  const modulesByFile = new Map<string, ModuleRef[]>()
+  const qualifiedByFile = new Map<string, Set<string>>()
+  const bareByFile = new Map<string, Set<string>>()
   const files = scans.filter(
     (scan) => scan.firstClass && scan.content === 'text',
   )
   await mapLimit(files, READ_CONCURRENCY, async (scan) => {
     const text = await Bun.file(join(ws.root, scan.path)).text()
+    modulesByFile.set(scan.path, moduleReferences(scan.path, text))
+    qualifiedByFile.set(scan.path, qualifiedMentions(text, names))
+    if (isPackageLanguage(scan.path))
+      bareByFile.set(scan.path, bareMentions(text, names))
     for (const name of mentionedNames(text, names)) {
       const set = mentions.get(name) ?? new Set<string>()
       set.add(scan.path)
       mentions.set(name, set)
     }
   })
-  return mentions
+  return { mentions, modulesByFile, qualifiedByFile, bareByFile }
 }

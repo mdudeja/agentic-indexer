@@ -171,7 +171,7 @@ describe('runDoctor', () => {
     expect(t.reextract_diffs!.pass).toBe(true)
   })
 
-  test('usage recall ignores files that declare the same name themselves', async () => {
+  test('usage recall counts a file only for the symbol whose module it imports, and never a file that declares the name itself', async () => {
     ws = await createTempWorkspace({
       'a.tsx': 'export type Props = {}\n',
       'b.tsx': 'export type Props = {}\nconst p: Props = {}\n',
@@ -188,7 +188,7 @@ describe('runDoctor', () => {
       { Props: ['c.tsx'] },
     )
     const t = targetsById(await runDoctor(ws, reader))
-    // a.tsx#Props: text users = c.tsx (b.tsx declares its own Props). b.tsx#Props: c.tsx.
-    expect(t.usage_recall!.value).toBe('100.0% (2/2)')
+    // c.tsx imports from './a': it uses a.tsx#Props only. b.tsx declares its own Props.
+    expect(t.usage_recall!.value).toBe('100.0% (1/1)')
   })
 })

@@ -16,6 +16,7 @@ Done:
 - Phase 1: scaffold, inventory, `doctor`, v1 baselines in [docs/baselines.md](docs/baselines.md).
 - Phase 2: store, `indexFile`, `ensureFresh`, watcher leader, `index`/`watch` commands, `doctor` on the v2 store.
 - Phase 3: generic extractor, language packs (JS, JSX, TS, TSX, Python, Go, Rust + 22 baseline languages), import resolvers, conformance suite.
+- Phase 4: query-time resolution (`core/resolve.ts`), the seven tools, MCP server and `serve`, CLI parity, config reloading.
 
 ### v1 is a read-only reference
 
@@ -48,7 +49,8 @@ src/
                freshness.ts   ensureFresh(scope): stat, compare, re-index, reconcile
                indexFile.ts   read + classify + extract + atomic replace for one file
                extract.ts     generic extractor: query captures -> symbols, refs, imports
-               resolve.ts     query-time resolution of usages and callees
+               resolve.ts     query-time resolution: symbols, imports, usages, call graph
+               textSearch.ts  live text/regex search on disk (ripgrep or in-process)
                doctor/        index correctness checks (the regression gate):
                               IndexReader interface, regex oracles, checks, v1 reader
   languages/   index.ts (pack lists, defaultRegistry), registry.ts (PackRegistry = Extractor),
@@ -58,12 +60,14 @@ src/
                _shared/resolvers/   import resolvers (ecma, python, go, rust), query-time
   store/       table.ts (table helper), schema.ts, fts.ts, IndexStore.ts (file-scoped writes,
                read queries, dirty marks, watcher leadership)
-  tools/       search, outline, read, references, graph, map, status
-  server/      registers tools/* over MCP stdio
+  tools/       tool.ts (ToolDefinition, runTool: freshness, footer, usage), format.ts,
+               search, outline, read, references, graph, map, status; index.ts lists TOOLS
+  server/      createMcpServer: registers TOOLS over MCP, SERVER_INSTRUCTIONS
   addons/      lsp/, summaries/, embeddings/ (optional, off by default)
   watcher/     marks files dirty; one leader per workspace (a row in the store, claimed
                atomically; pid + heartbeat liveness)
-  cli/         CLI command handlers and user-facing errors
+  cli/         commands (serve, index, watch, doctor), toolCommand (any tool from the CLI,
+               flags from its schema), session (watcher + config reload), errors
   config/      zod schema and loader; `Workspace` = { root, dataDir, config }
   utils/       logger, paths, fs, async helpers
 tests/         bun tests mirroring src/. helpers/: tempWorkspace (throwaway workspaces,
@@ -113,15 +117,34 @@ Languages with only an upstream `tags.scm` go in `src/languages/baseline.ts` as 
 
 ## Tools
 
-Each tool is implemented once in `src/tools/` and exposed both over MCP (`src/server/`) and as a CLI command (`index.ts`). Keep MCP and CLI handlers thin.
+Each tool is one `defineTool({...})` in `src/tools/<name>.ts`, listed in `src/tools/index.ts`. The MCP server and the CLI both go through `runTool`, so there is exactly one implementation. Never answer from the store outside `runTool`.
 
-Every response follows these conventions:
+A tool definition has:
+- `input`: a zod shape with snake_case fields and a `.describe()` on each. The descriptions become the MCP schema and the CLI `--help`. Flags are generated (`max_lines` becomes `--max-lines`, booleans also get `--no-x`), and `positional` names the field filled by the first CLI argument.
+- `freshness(input)`: either `'repo'` (anything that aggregates across files) or the exact paths the answer reads. `runTool` brings that scope up to date first, within `FRESHNESS_BUDGET_MS`.
+- `run(tc, input)` returns `{ text, files?, notes? }`.
+  - `files` are the paths the answer is about. Degraded ones (`parse_error`, or indexed with syntax errors) get a footer note automatically.
+  - `notes` are extra footer lines, for degraded or partial answers only.
 
-- Lines are 1-based. Locations are written `path:line`, with paths relative to the workspace.
-- Truncated output states what was cut, with counts ("showing 20 of 143").
-- A trust footer appears only when something is degraded: pending files, files that failed to parse, or unsupported languages.
-- When a name is ambiguous, return ranked candidates, not an error.
-- The MCP server `instructions` explain when to use each tool. Update them whenever you add a tool or change its behaviour.
+Response conventions:
+- Lines are 1-based. Locations are written `path:line`, with paths relative to the workspace. Symbols are named by their handle `path#Qualified.name` (`handleOf`).
+- Truncated output states what was cut, with counts ("… showing 20 of 143; <how to get more>", see `moreLine`).
+- A trust footer (after `---`) appears only when something is degraded: pending files, parse errors.
+- When a name is ambiguous, answer for the best-ranked symbol and list the others; never return an ambiguity error.
+- Linked and unlinked results are labelled differently (`imported` vs `name-only`, text mentions). Never present a name match as a resolved link.
+- Generated code (`generated_patterns`, `src/core/generated.ts`) is indexed and linked like any other code, but ranked after hand-written code (`handWrittenFirst`) and tagged `(generated)` (`describe(tc, symbol)`, `isGenerated(tc, path)`). New tools that list or rank code must do the same.
+- Update `SERVER_INSTRUCTIONS` in `src/server/index.ts` whenever you add a tool or change what one is for.
+
+Resolution (`core/resolve.ts`) works from current rows only. Import resolution is memoised in the `Resolver` and dropped by `invalidateIfStructureChanged` when files are added or removed or a project config changes. Anything else derived from other files must be invalidated the same way, or not cached at all.
+
+### Using it from an agent
+
+```jsonc
+// MCP client config (e.g. Claude Code .mcp.json)
+{ "mcpServers": { "agentic-indexer": { "command": "bun", "args": ["/path/to/agentic_indexer_v2/index.ts", "serve", "--cwd", "/path/to/workspace"] } } }
+```
+
+`serve` speaks MCP on stdio. Stdout belongs to the protocol, so all logging goes to stderr; never `console.log` in code reachable from `serve`. It also runs the workspace watcher (one leader across processes) and reloads `config.json` on change.
 
 ## Commands
 
@@ -130,6 +153,8 @@ bun install
 bun run lint        # tsc --noEmit
 bun run test        # bun test
 bun run format      # prettier --write .
+bun run index.ts serve --cwd <workspace>      # MCP server on stdio
+bun run index.ts <tool> <arg> --cwd <ws>      # any tool, e.g. `references src/a.ts#Foo`
 bun run index.ts index --cwd <workspace>      # bring the index up to date
 bun run index.ts watch --cwd <workspace>      # run the watcher (leader or follower)
 bun run index.ts doctor --cwd <workspace>     # refresh, then check the v2 index
@@ -145,7 +170,12 @@ v2 keeps its files (`config.json`, `index.db`, `logs/`) in `<workspace>/.agentic
 ### Doctor
 
 - `doctor` exits 1 when any target fails, and prints examples for each failing target.
-- Its ground truth comes from regex oracles in `src/core/doctor/oracles.ts`, deliberately independent of tree-sitter and the packs. This is the one place where per-language code outside `src/languages/` is allowed. When you add a first-class language, add an oracle too.
+- Its ground truth comes from regex oracles in `src/core/doctor/oracles.ts`, deliberately independent of tree-sitter and the packs. This is the one place where per-language code outside `src/languages/` is allowed. When you add a first-class language, add an oracle too, with all four parts:
+  - declarations (exported or not, members marked);
+  - module references (import paths, names imported by name, namespace bindings);
+  - whether directories are packages;
+  - an extension list.
+- Usage recall counts a file as a text user only when it reaches the symbol through its defining module: by name, as `ns.Name`, or the same Go package. See *How the numbers are measured* in `docs/baselines.md`.
 - Never tune an oracle to make the index look better. Change one only when it misreads real source, and add a test case when you do.
 
 `../../ECN/unHussle` is the main real-world test bed (TS/TSX UI, Rust `src-tauri`). Read it but don't modify it.

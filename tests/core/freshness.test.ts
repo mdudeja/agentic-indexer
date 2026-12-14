@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { doctorPassed, runDoctor } from 'src/core/doctor'
 import { StoreIndexReader } from 'src/core/doctor/storeReader'
 import { ensureFresh } from 'src/core/freshness'
+import { defaultRegistry } from 'src/languages'
 import { createTempIndex, type TempIndex } from '../helpers/tempIndex'
 import { git } from '../helpers/tempWorkspace'
 
@@ -178,7 +179,7 @@ describe('ensureFresh: repo scope with a live watcher', () => {
     await t.write('untouched.ts', 'function u2() {}\n')
     t.ctx.store.markDirty(['a.ts', 'new.ts', 'dir'])
 
-    const report = await ensureFresh(t.ctx, 'repo')
+    const report = await ensureFresh(t.ctx, 'repo', { trustWatcher: true })
     expect(report.mode).toBe('dirty')
     expect(report.indexed.sort()).toEqual(['a.ts', 'new.ts'])
     expect(report.removed.sort()).toEqual(['dir/x.ts', 'dir/y.ts'])
@@ -195,7 +196,7 @@ describe('ensureFresh: repo scope with a live watcher', () => {
     becomeLiveLeader(t)
     await t.write('.gitignore', 'gen/\n')
     t.ctx.store.markDirty(['.gitignore'])
-    const report = await ensureFresh(t.ctx, 'repo')
+    const report = await ensureFresh(t.ctx, 'repo', { trustWatcher: true })
     expect(report.mode).toBe('full')
     expect(report.removed).toEqual(['gen/g.ts'])
     expect(t.ctx.store.listDirty()).toEqual([])
@@ -205,17 +206,32 @@ describe('ensureFresh: repo scope with a live watcher', () => {
     t = await createTempIndex({ 'a.ts': 'function a() {}\n' })
     t.ctx.store.tryAcquireLeader(999_999_999, Date.now(), 60_000, () => true)
     t.ctx.store.setLeaderReady(999_999_999, true)
-    expect((await ensureFresh(t.ctx, 'repo')).mode).toBe('full')
+    expect(
+      (await ensureFresh(t.ctx, 'repo', { trustWatcher: true })).mode,
+    ).toBe('full')
+  })
+
+  test('without trustWatcher (every tool call), an edit the watcher has not marked yet is still seen', async () => {
+    t = await createTempIndex({ 'a.ts': 'function a() {}\n' })
+    await ensureFresh(t.ctx, 'repo')
+    becomeLiveLeader(t)
+    await t.write('b.ts', 'function b() {}\n')
+    const report = await ensureFresh(t.ctx, 'repo')
+    expect(report.mode).toBe('full')
+    expect(report.added).toEqual(['b.ts'])
   })
 })
 
 describe('doctor on the v2 store', () => {
   test('a freshly reconciled index passes every target', async () => {
-    t = await createTempIndex({
-      'api.ts': 'export function load() {}\n',
-      'app.ts': "import load from './api'\nload()\n",
-      'README.md': '# readme\n',
-    })
+    t = await createTempIndex(
+      {
+        'api.ts': 'export function load() {}\n',
+        'app.ts': "import { load } from './api'\nload()\n",
+        'README.md': '# readme\n',
+      },
+      { extractor: defaultRegistry() },
+    )
     await ensureFresh(t.ctx, 'repo')
     const report = await runDoctor(t, new StoreIndexReader(t.ctx))
     expect(report.targets.filter((target) => !target.pass)).toEqual([])

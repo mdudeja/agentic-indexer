@@ -103,7 +103,7 @@ export class WorkspaceWatcher {
     await new Promise<void>((resolve) => fsWatcher.once('ready', resolve))
     if (this.fsWatcher !== fsWatcher) return
 
-    const report = await ensureFresh(this.ctx, 'repo', { forceFull: true })
+    const report = await ensureFresh(this.ctx, 'repo')
     if (this.fsWatcher !== fsWatcher) return
     this.ctx.store.setLeaderReady(this.pid, true)
     this.hooks.onReady?.(report)
@@ -136,7 +136,9 @@ export class WorkspaceWatcher {
     this.ctx.store.markDirty(paths)
     this.hooks.onMarked?.(paths)
     try {
-      this.hooks.onFresh?.(await ensureFresh(this.ctx, 'repo'))
+      this.hooks.onFresh?.(
+        await ensureFresh(this.ctx, 'repo', { trustWatcher: true }),
+      )
     } catch (error) {
       logWarning('Pre-warming the index failed', error)
       this.hooks.onError?.(error)

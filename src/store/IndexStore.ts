@@ -320,6 +320,98 @@ export class IndexStore {
     return this.select(imports, 'WHERE file_path = ? ORDER BY line, id', path)
   }
 
+  symbolsByName(name: string): SymbolRow[] {
+    return this.select(
+      symbols,
+      'WHERE name = ? ORDER BY file_path, start_line',
+      name,
+    )
+  }
+
+  /** Symbols with this qualified name, optionally in one file. */
+  symbolsByQualifiedName(qualifiedName: string, path?: string): SymbolRow[] {
+    if (path)
+      return this.select(
+        symbols,
+        'WHERE qualified_name = ? AND file_path = ? ORDER BY start_line',
+        qualifiedName,
+        path,
+      )
+    return this.select(
+      symbols,
+      'WHERE qualified_name = ? ORDER BY file_path, start_line',
+      qualifiedName,
+    )
+  }
+
+  /** The innermost symbol whose range contains `line`, if any. */
+  symbolAt(path: string, line: number): SymbolRow | null {
+    return (
+      this.select(
+        symbols,
+        'WHERE file_path = ? AND start_line <= ? AND end_line >= ? ORDER BY start_line DESC, end_line ASC LIMIT 1',
+        path,
+        line,
+        line,
+      )[0] ?? null
+    )
+  }
+
+  refsByName(name: string): RefRow[] {
+    return this.select(
+      refs,
+      'WHERE name = ? ORDER BY file_path, line, col',
+      name,
+    )
+  }
+
+  /** Refs whose innermost enclosing symbol is `qualifiedName` in `path`. */
+  refsEnclosedBy(path: string, qualifiedName: string): RefRow[] {
+    return this.select(
+      refs,
+      'WHERE file_path = ? AND enclosing_symbol = ? ORDER BY line, col',
+      path,
+      qualifiedName,
+    )
+  }
+
+  importsByImportedName(name: string): ImportRow[] {
+    return this.select(
+      imports,
+      'WHERE imported_name = ? ORDER BY file_path, line',
+      name,
+    )
+  }
+
+  /** Import rows whose source module contains `fragment` (candidates for resolution). */
+  importsWithSourceContaining(fragment: string): ImportRow[] {
+    return this.select(
+      imports,
+      'WHERE instr(source_module, ?) > 0 ORDER BY file_path, line',
+      fragment,
+    )
+  }
+
+  /** Number of refs per (name, language of the referencing file). */
+  refCountsByNameAndLanguage(): {
+    name: string
+    language: string
+    n: number
+  }[] {
+    return this.db
+      .query(
+        `SELECT r.name AS name, f.language AS language, count(*) AS n
+           FROM refs r JOIN files f ON f.path = r.file_path
+          GROUP BY r.name, f.language`,
+      )
+      .all() as { name: string; language: string; n: number }[]
+  }
+
+  /** All symbols (for map summaries). */
+  allSymbols(): SymbolRow[] {
+    return this.select(symbols, 'ORDER BY file_path, start_line')
+  }
+
   /** Files whose refs or import bindings use `name`. Raw name matching; query-time resolution lives in `core/resolve.ts`. */
   filesReferencingName(name: string): Set<string> {
     const rows = this.db

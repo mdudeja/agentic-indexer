@@ -1,6 +1,18 @@
 import { describe, expect, test } from 'bun:test'
-import { findDeclarations, isFirstClassPath } from 'src/core/doctor/oracles'
-import { containsWord, mentionedNames } from 'src/core/doctor/textScan'
+import {
+  findDeclarations,
+  isFirstClassPath,
+  moduleNamesOf,
+  moduleReferences,
+  referencedModules,
+  samePackage,
+} from 'src/core/doctor/oracles'
+import {
+  bareMentions,
+  containsWord,
+  mentionedNames,
+  qualifiedMentions,
+} from 'src/core/doctor/textScan'
 
 const names = (path: string, source: string) =>
   findDeclarations(path, source).map(
@@ -51,6 +63,22 @@ describe('doctor oracles', () => {
     ])
   })
 
+  test('methods are marked as members (Go receivers, indented Rust functions)', () => {
+    const members = (path: string, text: string) =>
+      findDeclarations(path, text)
+        .filter((d) => d.member)
+        .map((d) => d.name)
+    expect(
+      members('x.go', 'func Run() {}\nfunc (s *Server) Start() {}\n'),
+    ).toEqual(['Start'])
+    expect(
+      members(
+        'lib.rs',
+        'pub fn run() {}\nimpl S {\n    pub fn go(&self) {}\n}\n',
+      ),
+    ).toEqual(['go'])
+  })
+
   test('Go: capitalised names are exported, methods included', () => {
     const source =
       'package x\nfunc Run() {}\nfunc (s *Server) Start() {}\nfunc helper() {}\ntype Config struct{}\nvar debug = false\n'
@@ -92,9 +120,120 @@ describe('text scan', () => {
     expect(containsWord('$store.get()', '$store')).toBe(true)
   })
 
+  test('bare and qualified mentions are told apart', () => {
+    const names = new Set(['New', 'Open'])
+    const text = 'q := generated.New(db)\nOpen()\n'
+    expect(bareMentions(text, names)).toEqual(new Set(['Open']))
+    expect(qualifiedMentions(text, names)).toEqual(new Set(['generated.New']))
+  })
+
   test('mentionedNames returns the subset of names present', () => {
     expect(mentionedNames('a(b); c.d', new Set(['b', 'd', 'e']))).toEqual(
       new Set(['b', 'd']),
     )
+  })
+})
+
+describe('module references', () => {
+  const refs = (path: string, text: string) =>
+    [...new Set(moduleReferences(path, text).map((r) => r.name))].sort()
+
+  test('JS/TS: import, export-from, require and dynamic import paths (last segment, no extension)', () => {
+    const text = [
+      "import { a } from './lib/math'",
+      "import b from '@/components/ui/button.tsx'",
+      "export * from '../shared'",
+      "const c = require('node:fs')",
+      "const d = await import('./lazy.js')",
+      "import './polyfill'",
+      "const s = 'not/an/import'",
+    ].join('\n')
+    expect(refs('a.ts', text)).toEqual([
+      'button',
+      'lazy',
+      'math',
+      'node:fs',
+      'polyfill',
+      'shared',
+    ])
+  })
+
+  test('Python: modules and imported names (which may be submodules)', () => {
+    const text =
+      'import os.path, json as j\nfrom .models import User, Group as G\nfrom pkg import (sub)\n'
+    expect(refs('a.py', text)).toEqual([
+      'Group',
+      'User',
+      'json',
+      'models',
+      'path',
+      'pkg',
+      'sub',
+    ])
+  })
+
+  test('Go: import blocks and single imports give package directory names', () => {
+    const text =
+      'package x\n\nimport (\n\t"fmt"\n\tdb "example.com/app/internal/store"\n)\n\nimport "net/http"\n'
+    expect(refs('a.go', text)).toEqual(['fmt', 'http', 'store'])
+  })
+
+  test('Rust: module segments of use paths and mod names', () => {
+    expect(
+      refs('a.rs', 'use crate::config::{Settings, db::*};\nmod routes;\n'),
+    ).toEqual(['config', 'crate', 'routes'])
+  })
+
+  test('a module is referred to by its stem or its directory; generic stems only by directory', () => {
+    expect(moduleNamesOf('src/lib/math.ts')).toEqual(['math', 'lib'])
+    expect(moduleNamesOf('src/lib/index.ts')).toEqual(['lib'])
+    expect(moduleNamesOf('app/models/__init__.py')).toEqual(['models'])
+    expect(samePackage('pkg/a.go', 'pkg/b.go')).toBe(true)
+    expect(samePackage('pkg/a.ts', 'pkg/b.ts')).toBe(false)
+  })
+
+  test('Go import paths must match the last two directories; aliases are kept', () => {
+    const go = moduleReferences(
+      'x/a.go',
+      'import (\n\tdb "example.com/app/internal/access/generated"\n\t"example.com/app/internal/reports/generated"\n)\n',
+    )
+    expect(go.map((r) => r.alias)).toEqual(['db', 'generated'])
+    const target = 'internal/access/generated/models.go'
+    expect(referencedModules('x/a.go', go, target).map((r) => r.alias)).toEqual(
+      ['db'],
+    )
+    expect(referencedModules('x/a.go', go.slice(1), target)).toEqual([])
+  })
+
+  test('named imports and namespace bindings are recorded per module', () => {
+    const js = moduleReferences(
+      'a.ts',
+      "import Def, { a, b as c, type T } from './m'\nimport * as ns from './n'\nexport { x } from './o'\nconst { r } = require('./p')\n",
+    )
+    expect(js.map((r) => [r.name, r.alias, r.names])).toEqual([
+      ['m', null, ['a', 'b', 'T']],
+      ['n', 'ns', []],
+      ['o', null, ['x']],
+      ['p', null, ['r']],
+    ])
+    const py = moduleReferences(
+      'a.py',
+      'from pkg.models import User as U\nimport pkg.db as database\n',
+    )
+    expect(py.map((r) => [r.name, r.alias, r.names])).toEqual([
+      ['models', null, ['User']],
+      ['User', 'User', []],
+      ['db', 'database', []],
+    ])
+    const rs = moduleReferences(
+      'a.rs',
+      'use crate::config::{Settings, Db as D};\nuse crate::util::parse;\n',
+    )
+    expect(rs.filter((r) => r.name === 'config').map((r) => r.names)).toEqual([
+      ['Settings', 'Db'],
+    ])
+    expect(rs.filter((r) => r.name === 'util').map((r) => r.names)).toEqual([
+      ['parse'],
+    ])
   })
 })

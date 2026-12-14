@@ -7,7 +7,11 @@ import {
   extractFacts,
   type ResolvedPack,
 } from 'src/core/extract'
-import type { Extractor, ExtractResult } from 'src/core/extractor'
+import type {
+  Extractor,
+  ExtractResult,
+  ResolvedImport,
+} from 'src/core/extractor'
 import type { LanguagePack } from './types'
 
 type LoadedPack = { parser: Parser; query: Query; pack: ResolvedPack }
@@ -33,7 +37,7 @@ function initParser(): Promise<void> {
 
 /** Resolved pack fields that shape stored facts, serialisable for the version hash. */
 function extractionSettings(pack: ResolvedPack): Record<string, unknown> {
-  const { resolveImport: _queryTime, ...rest } = pack
+  const { resolveImport: _resolve, packageScope: _scope, ...rest } = pack
   return Object.fromEntries(
     Object.entries(rest).map(([key, value]) => [
       key,
@@ -107,6 +111,25 @@ export class PackRegistry implements Extractor {
     }
   }
 
+  resolveImport(
+    fromPath: string,
+    specifier: string,
+    root: string,
+  ): ResolvedImport {
+    const language = this.languageFor(fromPath)
+    if (!language) return { kind: 'unresolved' }
+    const resolve = this.resolved(language).resolveImport
+    return resolve
+      ? resolve(specifier, { root, fromPath })
+      : { kind: 'unresolved' }
+  }
+
+  packageScope(path: string): 'directory' | null {
+    const language = this.languageFor(path)
+    if (!language) return null
+    return this.resolved(language).packageScope ?? null
+  }
+
   /** Loads (or returns the cached) parser, compiled query and resolved settings for a pack. */
   load(id: string): Promise<LoadedPack> {
     let loading = this.loaded.get(id)
@@ -146,6 +169,7 @@ export class PackRegistry implements Extractor {
         'collectImports',
         'resolveImport',
         'normalizeSource',
+        'packageScope',
       ] as const) {
         if (pack[key] !== undefined) Object.assign(merged, { [key]: pack[key] })
       }

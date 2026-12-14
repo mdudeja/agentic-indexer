@@ -12,6 +12,22 @@ export const DEFAULT_IGNORE_PATTERNS = [
   'package-lock.json',
 ]
 
+/** Globs for generated code (code generators' conventional output locations and suffixes). */
+export const DEFAULT_GENERATED_PATTERNS = [
+  '**/generated/**',
+  '**/__generated__/**',
+  '**/*.gen.*',
+  '**/*_gen.go',
+  '**/*.generated.*',
+  '**/*_generated.*',
+  '**/*.pb.go',
+  '**/*.pb.*.go',
+  '**/*_pb2.py',
+  '**/*_pb2_grpc.py',
+  '**/*.g.dart',
+  '**/*.freezed.dart',
+]
+
 /** Default size limit for indexed files. Larger files are recorded as skipped. */
 export const DEFAULT_MAX_FILE_BYTES = 1024 * 1024
 
@@ -31,6 +47,8 @@ export const ConfigSchema = z
     entry_point_patterns: z
       .array(z.string())
       .default(['**/index.*', '**/main.*', '**/app.*', '**/lib.rs']),
+    /** Generated code: still indexed and linked, but ranked after hand-written code and tagged in answers. */
+    generated_patterns: z.array(z.string()).default(DEFAULT_GENERATED_PATTERNS),
     debug_logs: z.boolean().default(false),
   })
   .strict()

@@ -91,13 +91,47 @@ The plan's target counts these remaining mentions as labelled text matches in th
 - **Remaining zero-usage symbols** are generated API models (`api.gen.go`) whose only other mention is a key in the generated TS schema, plus TS names that only collide with local variables or object keys.
 - **One syntax warning:** `plans_test.go` uses Go 1.26+ `new(expr)`, which the bundled Go grammar predates. Only that expression is affected.
 
+## v2 after Phase 4 (2026-12-14, query-time resolution, module-aware doctor)
+
+The doctor's v2 index side is the `references` answer: usages linked through imports, same file or same package, plus importing files. Same-name references the index could not link are reported in a note and not counted.
+
+The text side was sharpened during Phase 4 (see *How the numbers are measured*). A file counts as a text user only if it reaches the symbol through its defining module or package. Plain word matches counted every same-named symbol, object key and comment, so on Go they made 30% of correct answers look like misses.
+
+| Repo | v1 | v2 | Required |
+|---|---|---|---|
+| unHussle (TS) | 70.7% (1702/2406) | 99.9% (2404/2406) | ≥ 97% |
+| volunteer_management (Go + TS) | — | 98.7% (2287/2318) | ≥ 97% |
+| agentic_indexer_v2 (this repo) | — | 100.0% (520/520) | ≥ 97% |
+| agentic_indexer_mcp (v1's repo) | — | 100.0% (580/580) | ≥ 97% |
+
+**Every doctor target now passes on all four repositories.**
+
+The remaining Go misses are:
+- mentions inside comments that look like a qualified use (`// … *access.Service`);
+- struct fields that share a type's name.
+
+Fixes found while reaching these numbers, each a real resolver bug:
+- default imports linked to the wrong symbol;
+- namespace imports listed as importers of every symbol in a module;
+- bare-name calls linked to same-named properties of other types.
+
+**Tool latency** (in-process, after a no-op reconcile of 4–6 ms):
+- unHussle: map 30 ms, references 45 ms, search 13 ms, outline 8 ms, graph 9 ms.
+- volunteer_management: map 104 ms, references 15 ms.
+
 ## How the numbers are measured
 
 - **Ground truth comes from outside the index.** Declarations are found by the regex oracles in `src/core/doctor/oracles.ts`, not by tree-sitter, so the extractor is never graded against itself.
 - **Wrong line:** in files whose hash matches, a symbol counts as wrong if its name is not on its recorded line. v1 records some multi-declarator `let` statements at the declaration line rather than the name line, and those count too.
 - **Usage recall** is counted over (symbol, file) pairs.
-  - The text side is the set of first-class files that mention an exported symbol's name as a whole word. It excludes the defining file and any file that declares the same name itself.
-  - For v2 the index side is currently raw name matching over `refs` and `imports` (`StoreIndexReader.usageFiles`), and will become the `references` tool's answer in Phase 4.
-  - For v1 the index side is its `inspect_symbol references` answer: callers via `call_edges` (by callee id or `callee_name`), named importers and inheritors. Names are matched case-insensitively, and v1's "multiple symbols, please disambiguate" error is ignored. This is generous to v1, because agents actually got that error for duplicate names.
-  - The plan's earlier figure (68% of using files) came from a different, file-level sampling. The pair-level number here is the one later phases must beat.
+  - **Targets** are exported top-level declarations found by the oracle. Members (Go receiver functions, functions inside Rust `impl`) are left out, because they are never used by bare name.
+  - **The text side** is the set of first-class files that use the symbol by text alone. All of these must hold, checked with regexes over the source (`src/core/doctor/oracles.ts`, `textScan.ts`), never with the index:
+    - the file is in the same language family;
+    - it mentions the name as a whole word;
+    - it does not declare the name itself (in Go, its package does not);
+    - it either shares the symbol's package (Go only, with an unqualified mention), or imports the defining module in a way that reaches the name. That means by name (`import { add } from './lib'`, `from m import add`, `use m::{add}`), or as a namespace used as `ns.add` (always the case for Go packages).
+  - **Module matching:** a module counts as imported when an import path's last segment is the defining file's stem or its directory (barrels, index files, packages). Go import paths must also end with the definition's last two directories.
+  - **Why not plain word matches:** earlier phases counted every file that mentioned the name, which counted object keys, strings, comments and same-named symbols as usages. In Go, for example, every package's own `New` counted against `generated.New`. The numbers in the Phase 1–3 sections use that older, looser text side.
+  - **For v2** the index side is the `references` answer (linked usages and importing files).
+  - **For v1** the index side is its `inspect_symbol references` answer: callers via `call_edges` (by callee id or `callee_name`), named importers and inheritors. Names are matched case-insensitively, and v1's "multiple symbols, please disambiguate" error is ignored. This is generous to v1, because agents actually got that error for duplicate names.
 - **v1 excluded `src-tauri/**` in its own config**, so the Rust files count as missing from the index.

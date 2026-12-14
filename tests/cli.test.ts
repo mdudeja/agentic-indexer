@@ -6,6 +6,10 @@ import {
   createTempWorkspace,
   type TempWorkspace,
 } from './helpers/tempWorkspace'
+import { SAMPLE_FILES } from './helpers/sampleProject'
+import { openIndex } from 'src/core/context'
+import { defaultRegistry } from 'src/languages'
+import { createToolContext, runTool, TOOLS } from 'src/tools'
 
 let ws: TempWorkspace | undefined
 afterEach(async () => {
@@ -96,5 +100,57 @@ describe('cli', () => {
       expect(run.stderr).toBe('')
       expect(run.exitCode).toBe(0)
     }
+  })
+
+  test('every tool runs from the CLI with the same output as the shared implementation', async () => {
+    ws = await createTempWorkspace(SAMPLE_FILES, { git: true })
+    const cli1 = await cli(
+      'search',
+      'add',
+      '--mode',
+      'symbol',
+      '--cwd',
+      ws.root,
+    )
+    const refs = await cli(
+      'references',
+      'src/lib/math.ts#add',
+      '--no-text-mentions',
+      '--cwd',
+      ws.root,
+    )
+    expect(cli1.exitCode).toBe(0)
+    expect(refs.exitCode).toBe(0)
+    const ctx = openIndex(ws, defaultRegistry())
+    try {
+      const tc = createToolContext(ctx)
+      const search = TOOLS.find((t) => t.name === 'search')!
+      const references = TOOLS.find((t) => t.name === 'references')!
+      expect(cli1.stdout.trimEnd()).toBe(
+        await runTool(search, tc, { query: 'add', mode: 'symbol' }),
+      )
+      expect(refs.stdout.trimEnd()).toBe(
+        await runTool(references, tc, {
+          target: 'src/lib/math.ts#add',
+          text_mentions: false,
+        }),
+      )
+      expect(refs.stdout).not.toContain('Text mentions')
+    } finally {
+      ctx.store.close()
+    }
+  })
+
+  test('tool help lists flags; bad tool flags are user errors', async () => {
+    const help = await cli('read', '--help')
+    expect(help.stdout).toContain(
+      'Usage: agentic-indexer read <target> [options]',
+    )
+    expect(help.stdout).toContain('--max-lines')
+    const bad = await cli('search', 'x', '--nope')
+    expect(bad.exitCode).toBe(1)
+    expect(bad.stderr).not.toContain('    at ')
+    const top = await cli('--help')
+    for (const tool of TOOLS) expect(top.stdout).toContain(`  ${tool.name}`)
   })
 })

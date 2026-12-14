@@ -21,8 +21,12 @@ export type FreshnessScope = 'repo' | { paths: string[] }
 export type FreshnessOptions = {
   /** Stop indexing after this many milliseconds; the rest is reported as pending. Default: no limit. */
   budgetMs?: number
-  /** Reconcile the whole inventory even if a live watcher leader has dirty marks. */
-  forceFull?: boolean
+  /**
+   * Trust the watcher leader's dirty marks instead of reconciling the whole inventory. Only
+   * the watcher's own pre-warm passes use this: a mark can lag a write by the event latency
+   * plus debounce, so answers to tools always come from a full stat reconcile.
+   */
+  trustWatcher?: boolean
 }
 
 export type FreshnessReport = {
@@ -30,6 +34,8 @@ export type FreshnessReport = {
   mode: 'files' | 'full' | 'dirty'
   /** Paths whose rows were rewritten. */
   indexed: string[]
+  /** Subset of `indexed` that was not in the index before (new files). */
+  added: string[]
   removed: string[]
   /** Paths not yet checked because the budget ran out. They stay marked dirty. */
   pending: string[]
@@ -37,7 +43,8 @@ export type FreshnessReport = {
 
 /**
  * Verifies the index against disk for `scope` before a tool reads it, re-indexing whatever
- * changed. Runs serially within a process; other processes may run concurrently because every
+ * changed. Repo scope lists the inventory and compares size+mtime of every file (milliseconds
+ * when nothing changed); the watcher's pre-warming keeps that comparison from finding work. Runs serially within a process; other processes may run concurrently because every
  * write is an idempotent per-file replace.
  */
 export function ensureFresh(
@@ -48,20 +55,45 @@ export function ensureFresh(
   const deadline = Date.now() + (options.budgetMs ?? Number.POSITIVE_INFINITY)
   return ctx.serial(async () => {
     if (scope !== 'repo') return refreshPaths(ctx, scope.paths, deadline)
-    if (!options.forceFull && isWatcherLive(ctx.store))
+    const inventoryChanged = !inventoryMatches(ctx)
+    if (options.trustWatcher && !inventoryChanged && isWatcherLive(ctx.store))
       return processDirty(ctx, deadline)
-    return fullReconcile(ctx, deadline)
+    const report = await fullReconcile(ctx, deadline)
+    if (report.pending.length === 0) recordInventory(ctx)
+    return report
   })
+}
+
+const INVENTORY_KEY = 'inventory_fingerprint'
+
+/** Fingerprint of the config that decides which files are in the inventory. */
+export function inventoryFingerprint(ctx: IndexContext): string {
+  return JSON.stringify(ctx.ws.config.ignore_patterns)
+}
+
+/**
+ * False when the ignore patterns changed since the last complete reconcile. A live watcher
+ * cannot notice that (the config lives in the ignored data directory), so a full reconcile
+ * is forced.
+ */
+function inventoryMatches(ctx: IndexContext): boolean {
+  return ctx.store.getMeta(INVENTORY_KEY) === inventoryFingerprint(ctx)
+}
+
+function recordInventory(ctx: IndexContext): void {
+  ctx.store.setMeta(INVENTORY_KEY, inventoryFingerprint(ctx))
 }
 
 /** Accumulates outcomes into a report. */
 class ReportBuilder {
   readonly indexed: string[] = []
+  readonly added: string[] = []
   readonly removed: string[] = []
   readonly pending: string[] = []
 
-  add(path: string, outcome: RefreshOutcome): void {
+  add(path: string, outcome: RefreshOutcome, wasIndexed: boolean): void {
     if (outcome === 'indexed') this.indexed.push(path)
+    if (outcome === 'indexed' && !wasIndexed) this.added.push(path)
     if (outcome === 'removed') this.removed.push(path)
   }
 
@@ -69,6 +101,7 @@ class ReportBuilder {
     return {
       mode,
       indexed: this.indexed,
+      added: this.added,
       removed: this.removed,
       pending: this.pending,
     }
@@ -91,7 +124,8 @@ async function refreshPaths(
       report.pending.push(path)
       continue
     }
-    report.add(path, await refreshFile(ctx, path, ctx.store.getFile(path)))
+    const previous = ctx.store.getFile(path)
+    report.add(path, await refreshFile(ctx, path, previous), previous !== null)
   }
   ctx.store.markDirty(report.pending)
   return report.build('files')
@@ -137,7 +171,12 @@ async function processDirty(
       continue
     }
     for (const path of await expandMark(ctx, mark.path)) {
-      report.add(path, await refreshFile(ctx, path, ctx.store.getFile(path)))
+      const previous = ctx.store.getFile(path)
+      report.add(
+        path,
+        await refreshFile(ctx, path, previous),
+        previous !== null,
+      )
     }
     done.push(mark)
   }
@@ -171,8 +210,9 @@ async function indexWithinBudget(
       report.pending.push(entry.path)
       continue
     }
-    const outcome = await indexEntry(ctx, entry, stats.get(entry.path) ?? null)
-    report.add(entry.path, outcome)
+    const previous = stats.get(entry.path) ?? null
+    const outcome = await indexEntry(ctx, entry, previous)
+    report.add(entry.path, outcome, previous !== null)
   }
 }
 

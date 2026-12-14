@@ -75,6 +75,7 @@ export const goPack: LanguagePack = {
   /** Same-package files need no import, so capitalised names used bare are kept as reads. */
   keepRead: isCapitalised,
   ownerOf,
+  packageScope: 'directory',
   isExported: ({ name }) => isCapitalised(name),
   collectImports,
   resolveImport: resolveGoImport,

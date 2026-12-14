@@ -9,16 +9,8 @@ export type DocstringStyle =
   /** A string literal as the first statement of the body (Python). */
   | 'body-string'
 
-/** Where an import specifier points, as far as the workspace is concerned. */
-export type ResolvedImport =
-  /** A workspace file (workspace-relative path). */
-  | { kind: 'file'; path: string }
-  /** A workspace directory acting as a package (Go packages, Python namespace packages). */
-  | { kind: 'directory'; path: string }
-  /** Outside the workspace: dependency, standard library or built-in. */
-  | { kind: 'external' }
-  /** Could not be resolved. */
-  | { kind: 'unresolved' }
+export type { ResolvedImport } from 'src/core/extractor'
+import type { ResolvedImport } from 'src/core/extractor'
 
 export type ResolveImportContext = {
   /** Absolute workspace root. */
@@ -78,6 +70,8 @@ export type LanguagePack = {
   ignoreRefsIn?: string[]
   /** Extra rule for keeping a `read` reference (bare or qualified) whose name the file does not bind itself, e.g. Go's capitalised names: same-package values and exported members such as `deps.Store.Changed`. */
   keepRead?(name: string): boolean
+  /** `directory` when files in one directory share top-level names without imports (Go packages). Query-time only. */
+  packageScope?: 'directory'
   /** Owner of a declaration that is not nested inside its owner's node (Go receivers, Rust `impl` blocks): the owner's name, used as parent. */
   ownerOf?(node: Node): string | null
   /**

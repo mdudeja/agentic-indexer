@@ -1,4 +1,6 @@
 import type { ScannedFile } from './scan'
+import { referencedModules, sameLanguageFamily, samePackage } from './oracles'
+import type { MentionScan } from './scan'
 import { isSearchableName } from './textScan'
 import type {
   Example,
@@ -214,7 +216,8 @@ export function usageTargets(scans: ScannedFile[]): UsageTarget[] {
   const targets: UsageTarget[] = []
   for (const scan of scans) {
     for (const declaration of scan.declarations) {
-      if (!declaration.exported || !isSearchableName(declaration.name)) continue
+      if (!declaration.exported || declaration.member) continue
+      if (!isSearchableName(declaration.name)) continue
       const key = `${scan.path}#${declaration.name}`
       if (seen.has(key)) continue
       seen.add(key)
@@ -242,35 +245,48 @@ export function declaringFiles(scans: ScannedFile[]): Map<string, Set<string>> {
 }
 
 /**
- * Usage recall: for each exported declaration, the files that mention its name as a word
- * (excluding files that declare the same name themselves) versus the files the index reports
- * as users. Recall is counted over (symbol, file) pairs.
+ * Usage recall: for each exported declaration, the files that use it by text alone, versus
+ * the files the index links to the symbol, over (symbol, file) pairs.
+ *
+ * A file counts as a text user when it mentions the name as a word, does not declare the same
+ * name itself, and refers to the defining module or package: an import path naming the
+ * module's file or directory, or the same package directory (Go). Without that last condition
+ * every same-named symbol elsewhere (`New`, `Service`, `Props`) would count as a usage.
+ * Same-name references the index could not link are reported in a note, not counted.
  */
-export function checkUsageRecall(
+export async function checkUsageRecall(
   targets: UsageTarget[],
-  mentions: Map<string, Set<string>>,
+  scan: MentionScan,
   declaredBy: Map<string, Set<string>>,
   reader: IndexReader,
-): CheckResult {
+): Promise<CheckResult> {
   const examples: Example[] = []
   let textPairs = 0
   let hitPairs = 0
+  let nameOnlyPairs = 0
   let unbackedPairs = 0
   let symbolsWithUsers = 0
+  const { mentions } = scan
   for (const target of targets) {
     const declarers = declaredBy.get(target.name) ?? new Set<string>()
-    const textUsers = [...(mentions.get(target.name) ?? [])].filter(
-      (path) => path !== target.filePath && !declarers.has(path),
+    const textUsers = [...(mentions.get(target.name) ?? [])].filter((path) =>
+      usesByText(path, target, declarers, scan),
     )
-    const indexUsers = reader.usageFiles(target)
+    if (textUsers.length === 0) continue
+    const indexUsers = new Set(await reader.usageFiles(target))
     indexUsers.delete(target.filePath)
+    const nameOnly = reader.nameOnlyFiles
+      ? await reader.nameOnlyFiles(target)
+      : new Set<string>()
     const hits = textUsers.filter((path) => indexUsers.has(path)).length
     textPairs += textUsers.length
     hitPairs += hits
+    nameOnlyPairs += textUsers.filter(
+      (path) => !indexUsers.has(path) && nameOnly.has(path),
+    ).length
     unbackedPairs += [...indexUsers].filter(
       (path) => !mentions.get(target.name)?.has(path),
     ).length
-    if (textUsers.length === 0) continue
     symbolsWithUsers++
     if (hits > 0) continue
     examples.push({
@@ -278,6 +294,14 @@ export function checkUsageRecall(
       detail: `${target.name}: 0 of ${textUsers.length} using files found`,
     })
   }
+  const notes = [
+    `${targets.length} exported symbols measured; ${symbolsWithUsers} are used by text in other files (name mentioned and defining module imported); ${examples.length} of those get no usage from the index.`,
+    `${unbackedPairs} (symbol, file) usages reported by the index have no word-boundary mention in that file.`,
+  ]
+  if (reader.nameOnlyFiles && textPairs > 0)
+    notes.push(
+      `${nameOnlyPairs} more (symbol, file) pairs have a same-name reference the index could not link (${formatRatio(hitPairs + nameOnlyPairs, textPairs)} counting those).`,
+    )
   return {
     target: ratioTarget(
       'usage_recall',
@@ -287,9 +311,38 @@ export function checkUsageRecall(
       USAGE_RECALL_TARGET,
     ),
     examples,
-    notes: [
-      `${targets.length} exported symbols measured; ${symbolsWithUsers} are mentioned in other files; ${examples.length} of those get no usage from the index.`,
-      `${unbackedPairs} (symbol, file) usages reported by the index have no word-boundary mention in that file.`,
-    ],
+    notes,
   }
+}
+
+/**
+ * True when `path` uses `target` by text alone: it is in the same language family, is not
+ * the defining file, does not declare the name itself (in Go: its package does not), and
+ * either shares the target's package (Go: with an unqualified mention) or imports the
+ * defining module in a way that reaches the name: by name (`import { Name }`, `from m import
+ * Name`, `use m::{Name}`), or as a namespace used as `ns.Name` (Go packages always).
+ */
+function usesByText(
+  path: string,
+  target: UsageTarget,
+  declarers: Set<string>,
+  scan: MentionScan,
+): boolean {
+  if (path === target.filePath || declarers.has(path)) return false
+  if (!sameLanguageFamily(path, target.filePath)) return false
+  if (samePackage(path, target.filePath))
+    return scan.bareByFile.get(path)?.has(target.name) ?? false
+  if ([...declarers].some((declarer) => samePackage(declarer, path)))
+    return false
+  const qualified = scan.qualifiedByFile.get(path)
+  return referencedModules(
+    path,
+    scan.modulesByFile.get(path) ?? [],
+    target.filePath,
+  ).some(
+    (ref) =>
+      ref.names.includes(target.name) ||
+      (ref.alias !== null &&
+        (qualified?.has(`${ref.alias}.${target.name}`) ?? false)),
+  )
 }

@@ -1,18 +1,28 @@
 import { join } from 'node:path'
 import { indexDbPath, type IndexContext } from 'src/core/context'
 import { hashContent } from 'src/core/hash'
+import { Resolver, type Usages } from 'src/core/resolve'
 import { NO_FACTS, type FileFacts } from 'src/store/schema'
 import type { IndexedFileInfo, IndexedSymbolInfo, IndexReader } from './types'
 
+type Target = { filePath: string; name: string }
+
 /**
- * Doctor's view of the v2 store. Usages are raw name matches over `refs` and `imports` until
- * query-time resolution (`core/resolve.ts`, Phase 4) exists.
+ * Doctor's view of the v2 store. Usages come from query-time resolution (`core/resolve.ts`),
+ * the same answer the `references` tool gives: linked usages and importing files count,
+ * same-name references that could not be linked are reported separately.
  */
 export class StoreIndexReader implements IndexReader {
   readonly label: string
+  private readonly resolver: Resolver
+  private readonly cache = new Map<string, Promise<Usages | null>>()
 
-  constructor(private readonly ctx: IndexContext) {
+  constructor(
+    private readonly ctx: IndexContext,
+    resolver?: Resolver,
+  ) {
     this.label = `v2 index (${indexDbPath(ctx.ws)}, extractor ${ctx.extractor.version})`
+    this.resolver = resolver ?? new Resolver(ctx)
   }
 
   listFiles(): IndexedFileInfo[] {
@@ -31,8 +41,42 @@ export class StoreIndexReader implements IndexReader {
     }))
   }
 
-  usageFiles(target: { filePath: string; name: string }): Set<string> {
-    return this.ctx.store.filesReferencingName(target.name)
+  async usageFiles(target: Target): Promise<Set<string>> {
+    const found = await this.usagesFor(target)
+    if (!found) return new Set()
+    return new Set([
+      ...found.usages
+        .filter((u) => u.class !== 'name-only')
+        .map((u) => u.ref.filePath),
+      ...found.importers.map((i) => i.row.filePath),
+    ])
+  }
+
+  async nameOnlyFiles(target: Target): Promise<Set<string>> {
+    const found = await this.usagesFor(target)
+    if (!found) return new Set()
+    return new Set(
+      found.usages
+        .filter((u) => u.class === 'name-only')
+        .map((u) => u.ref.filePath),
+    )
+  }
+
+  private usagesFor(target: Target): Promise<Usages | null> {
+    const key = `${target.filePath}#${target.name}`
+    let found = this.cache.get(key)
+    if (!found) {
+      const symbol =
+        this.ctx.store
+          .symbolsInFile(target.filePath)
+          .find((s) => s.name === target.name && !s.parent) ??
+        this.ctx.store
+          .symbolsInFile(target.filePath)
+          .find((s) => s.name === target.name)
+      found = symbol ? this.resolver.usagesOf(symbol) : Promise.resolve(null)
+      this.cache.set(key, found)
+    }
+    return found
   }
 
   hashContent(bytes: Uint8Array): string {

@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "chokidar": "^6.0.1",
     "ignore": "^7.0.17",
     "tree-sitter-wasm": "1.1.1",

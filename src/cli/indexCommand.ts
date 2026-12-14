@@ -10,7 +10,7 @@ export async function indexCommand(
   const ctx = await openWorkspaceIndex(options.cwd)
   try {
     const started = performance.now()
-    const report = await ensureFresh(ctx, 'repo', { forceFull: true })
+    const report = await ensureFresh(ctx, 'repo')
     const elapsedMs = Math.round(performance.now() - started)
     const counts = statusCounts(
       ctx.store.listFiles().map((file) => file.status),

@@ -42,7 +42,7 @@ export async function runDoctor(
   )
 
   const targets = usageTargets(scans)
-  const mentions = await collectMentions(
+  const mentionScan = await collectMentions(
     ws,
     scans,
     new Set(targets.map((t) => t.name)),
@@ -56,7 +56,7 @@ export async function runDoctor(
     checkReextractDiffs(scans, reader),
     checkFilesWithoutSymbols(scans),
     checkExportRecall(scans),
-    checkUsageRecall(targets, mentions, declaringFiles(scans), reader),
+    await checkUsageRecall(targets, mentionScan, declaringFiles(scans), reader),
   ]
 
   return {

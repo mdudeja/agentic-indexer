@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { Config } from 'src/config/schema'
-import type { Workspace } from 'src/config/workspace'
+import { loadConfig, type Workspace } from 'src/config/workspace'
 import { IndexStore } from 'src/store/IndexStore'
 import { TEXT_ONLY_EXTRACTOR, type Extractor } from './extractor'
 
@@ -44,4 +44,28 @@ export function createSerialQueue(): IndexContext['serial'] {
     tail = run.catch(() => {})
     return run
   }
+}
+
+/**
+ * Re-reads the workspace config. A change to a storage setting (see `settingsFingerprint`)
+ * reopens the store, which rebuilds the index; any other change (e.g. `ignore_patterns`) is
+ * picked up by the next repo-scope freshness pass through the inventory fingerprint.
+ */
+export async function reloadConfig(
+  ctx: IndexContext,
+  dbPath = indexDbPath(ctx.ws),
+): Promise<'unchanged' | 'reloaded' | 'rebuilt'> {
+  const config = await loadConfig(ctx.ws.root)
+  if (JSON.stringify(config) === JSON.stringify(ctx.ws.config))
+    return 'unchanged'
+  const rebuild =
+    settingsFingerprint(config) !== settingsFingerprint(ctx.ws.config)
+  ctx.ws.config = config
+  if (!rebuild) return 'reloaded'
+  ctx.store.close()
+  ctx.store = IndexStore.open(dbPath, {
+    extractorVersion: ctx.extractor.version,
+    settingsFingerprint: settingsFingerprint(config),
+  })
+  return 'rebuilt'
 }

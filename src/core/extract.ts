@@ -51,6 +51,7 @@ export type ResolvedPack = Pick<
   | 'collectImports'
   | 'resolveImport'
   | 'normalizeSource'
+  | 'packageScope'
 >
 
 /** Sibling node types skipped when looking for a declaration's doc comment (attributes, decorators). */
