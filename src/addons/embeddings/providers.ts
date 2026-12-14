@@ -23,18 +23,18 @@ export const EMBEDDING_PROVIDERS = {
   openai: {
     baseUrl: 'https://api.openai.com/v1',
     model: 'text-embedding-3-small',
-    keyEnv: 'OPENAI_API_KEY',
+    keyEnv: 'IDXR_OPENAI_API_KEY',
   },
   gemini: {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     model: 'gemini-embedding-001',
-    keyEnv: 'GEMINI_API_KEY',
+    keyEnv: 'IDXR_GEMINI_API_KEY',
   },
   /** Voyage AI, the embeddings provider Anthropic recommends (Anthropic has no embeddings API). */
   voyage: {
     baseUrl: 'https://api.voyageai.com/v1',
     model: 'voyage-3.5-lite',
-    keyEnv: 'VOYAGE_API_KEY',
+    keyEnv: 'IDXR_VOYAGE_API_KEY',
   },
 } as const satisfies Record<
   EmbeddingsConfig['provider'],

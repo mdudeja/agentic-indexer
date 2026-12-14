@@ -138,7 +138,7 @@ describe('embeddings', () => {
         { ...config, provider: 'openai', base_url: undefined },
         {},
       ),
-    ).toThrow('OPENAI_API_KEY is not set')
+    ).toThrow('IDXR_OPENAI_API_KEY is not set')
   })
 
   test('presets name the cheapest model of each vendor, its endpoint and key variable', async () => {
@@ -149,15 +149,15 @@ describe('embeddings', () => {
         env,
       )
     expect(preset('ollama').model).toBe('nomic-embed-text@localhost:11434')
-    expect(preset('openai', { OPENAI_API_KEY: 'k' }).model).toBe(
+    expect(preset('openai', { IDXR_OPENAI_API_KEY: 'k' }).model).toBe(
       'text-embedding-3-small@api.openai.com',
     )
-    expect(preset('gemini', { GEMINI_API_KEY: 'k' }).model).toBe(
+    expect(preset('gemini', { IDXR_GEMINI_API_KEY: 'k' }).model).toBe(
       'gemini-embedding-001@generativelanguage.googleapis.com',
     )
-    expect(preset('voyage', { VOYAGE_API_KEY: 'k' }).model).toBe(
+    expect(preset('voyage', { IDXR_VOYAGE_API_KEY: 'k' }).model).toBe(
       'voyage-3.5-lite@api.voyageai.com',
     )
-    expect(() => preset('voyage')).toThrow('VOYAGE_API_KEY is not set')
+    expect(() => preset('voyage')).toThrow('IDXR_VOYAGE_API_KEY is not set')
   })
 })

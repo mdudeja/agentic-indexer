@@ -22,19 +22,19 @@ export const SUMMARY_PROVIDERS = {
     format: 'anthropic',
     baseUrl: 'https://api.anthropic.com/v1',
     model: 'claude-haiku-5-5',
-    keyEnv: 'ANTHROPIC_API_KEY',
+    keyEnv: 'IDXR_ANTHROPIC_API_KEY',
   },
   openai: {
     format: 'openai',
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
-    keyEnv: 'OPENAI_API_KEY',
+    keyEnv: 'IDXR_OPENAI_API_KEY',
   },
   gemini: {
     format: 'openai',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     model: 'gemini-3-flash-preview',
-    keyEnv: 'GEMINI_API_KEY',
+    keyEnv: 'IDXR_GEMINI_API_KEY',
   },
   ollama: {
     format: 'openai',

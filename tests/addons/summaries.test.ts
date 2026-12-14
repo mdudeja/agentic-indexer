@@ -249,7 +249,7 @@ describe('summary job', () => {
     const summaries = (options: Record<string, unknown>) =>
       ConfigSchema.parse({ addons: { summaries: options } }).addons.summaries
     expect(() => createSummaryProvider(summaries({}), {})).toThrow(
-      'ANTHROPIC_API_KEY is not set',
+      'IDXR_ANTHROPIC_API_KEY is not set',
     )
     expect(() =>
       createSummaryProvider(
@@ -380,10 +380,10 @@ describe('summary request formats', () => {
     try {
       expect(() =>
         createSummaryProvider(summaries({ provider: 'gemini' }), {}),
-      ).toThrow('GEMINI_API_KEY is not set')
+      ).toThrow('IDXR_GEMINI_API_KEY is not set')
       expect(
         createSummaryProvider(summaries({ provider: 'gemini' }), {
-          GEMINI_API_KEY: 'g',
+          IDXR_GEMINI_API_KEY: 'g',
         }).model,
       ).toBe('gemini-3-flash-preview')
       // Ollama needs no key; only its endpoint is moved to the stand-in here.
@@ -432,7 +432,7 @@ describe('summary request formats', () => {
       }).addons.summaries
     try {
       const claude = createSummaryProvider(summaries({}), {
-        ANTHROPIC_API_KEY: 'k1',
+        IDXR_ANTHROPIC_API_KEY: 'k1',
       })
       expect(await claude.generate({ system: 'S', user: 'U' })).toBe(
         'Loads it.',
