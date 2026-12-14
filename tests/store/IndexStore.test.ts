@@ -76,7 +76,6 @@ const facts = (...names: string[]): FileFacts => ({
       localName: 'dep',
       importedName: 'default',
       sourceModule: './dep',
-      resolvedPath: 'dep.ts',
       kind: 'default',
       line: 1,
     },

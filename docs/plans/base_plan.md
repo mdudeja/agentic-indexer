@@ -30,7 +30,7 @@ Decisions taken with the user: **replace the core**, **redesign the tool surface
 ```
 src/
   core/        inventory.ts  freshness.ts  indexFile.ts  extract.ts  resolve.ts  doctor/
-  languages/   index.ts (registry)  <lang>/{pack.ts, tags.scm, fixtures/, expected.json}
+  languages/   index.ts (registry)  <lang>/{pack.ts, <lang>.scm}   (fixtures: tests/languages/fixtures/<lang>/)
                _shared/resolvers/   (import resolvers reused from v1)
   store/       schema.ts  IndexStore.ts (file-scoped writes, read queries)
   tools/       search.ts outline.ts read.ts references.ts graph.ts map.ts status.ts
@@ -44,8 +44,10 @@ src/
 - Location: `<workspace>/.agentic/indexer/index.db`, or `$IDXR_DATA_DIR/index.db` to keep a workspace untouched. The data directory is always excluded from the inventory and the watcher.
 - `files(path, size, mtime_ms, hash, language, status, error, line_count, indexed_at)` with `status ∈ indexed | text_only | parse_error | skipped`.
 - `symbols(file_path, name, qualified_name, kind, parent, start_line, end_line, name_line, name_col, signature, docstring, exported)`. Only module-level declarations, type/class members and nested functions; local variables are not stored. Symbols are addressed by a readable handle `path#Qualified.name`.
-- `refs(file_path, name, kind, qualifier, line, col, enclosing_symbol)` with `kind ∈ call | new | type | jsx | inherit | env | throw`. Replaces `call_sites`, `call_edges`, `exceptions`, `env_vars`.
-- `imports(file_path, local_name, imported_name, source_module, resolved_path, kind, line)`, one row per binding, including re-exports.
+- `refs(file_path, name, kind, qualifier, line, col, enclosing_symbol)` with `kind ∈ call | new | type | jsx | inherit | env | throw | read`. Replaces `call_sites`, `call_edges`, `exceptions`, `env_vars`.
+  - `read` (added in Phase 3) is a value use: callbacks, arguments, JSX props, `pkg.Const`. Without it, usage recall stays near v1's level.
+  - A `read` ref is stored only when the file binds the name (an import or a top-level declaration), or its qualifier is an import, which keeps the volume small (unHussle: 27.6k refs).
+- `imports(file_path, local_name, imported_name, source_module, kind, line)`, one row per binding, including re-exports (`kind ∈ named | default | namespace | glob | side_effect | reexport | reexport_all | reexport_namespace | module | dot`). There is **no `resolved_path` column**: where `./foo` points depends on other files (`foo.ts` may be added later), so storing it would break design principle 2. Imports are resolved at query time (see *Query-time resolution*).
 - `symbols_fts` (FTS5 over split identifiers, signature, docstring, path) for ranked keyword search with no external service.
 - `PRAGMA busy_timeout`, WAL, `BEGIN IMMEDIATE` per file. Writes are idempotent, so concurrent processes are harmless. The switch to WAL ignores `SQLITE_BUSY`, because SQLite does not run the busy handler for journal-mode changes. Without that, processes creating the store at the same moment intermittently failed with `database is locked`, and the concurrent-`index` test caught it.
 - `dirty(path, seq)`: paths the watcher leader saw change. A consumer clears only the `(path, seq)` it processed, so a change during processing is never lost.
@@ -64,19 +66,42 @@ src/
   - Followers retry leadership on every heartbeat tick. There are no sleeps; waiting happens on events and timers only.
 
 ### Languages (`src/languages/<lang>/`)
-- `tags.scm` uses the standard tree-sitter vocabulary (`@definition.*`, `@reference.*`, `@name`, `@doc`) plus `@import.*` / `@export`. If a pack has none, the upstream `tree-sitter-wasm/out/<lang>/tags.scm` is used: 36 languages get baseline definitions and references with no code.
+- Query files use the standard tree-sitter vocabulary (`@definition.*`, `@reference.*`, `@name`) plus `@import.*`, `@reexport.*` and `@export.name`. The full vocabulary is documented on `LanguagePack` in `src/languages/types.ts` and in AGENTS.md.
+- Baseline packs (`src/languages/baseline.ts`) use the upstream `tree-sitter-wasm/out/<lang>/tags.scm` with no code. 22 languages get definitions and references this way: c, cpp, c_sharp, java, ruby, php, lua, elixir, elm, dart, scala, swift, ocaml (+ interface), r, solidity, gleam, d, fortran, nix, racket, elisp. Common Lisp is left out because its upstream query uses PCRE-only regex syntax that does not compile in web-tree-sitter. Upstream `@reference.class` maps to `type`, and `implementation` to `inherit`.
 - Upstream query files are thin and must not be relied on for first-class languages:
   - `typescript/tags.scm` and `tsx/tags.scm` (23 lines each) only cover TS-specific syntax (interfaces, signatures, type references); upstream they inherit from `javascript`. Alone they capture no calls and miss plain functions.
   - `python/tags.scm` (14 lines) has no methods, imports, docstrings or member references.
   - No upstream file has `@import.*` / `@export` captures.
   - So every first-class pack ships its own `tags.scm`, and upstream files serve only as baseline packs for other languages.
-- `pack.ts`: `{ id, extensions, grammar, extends?, resolveImport?, isExported?, docstringStyle? }`. `extends` **concatenates query sources** (parent first) and inherits unset hooks: `typescript` extends `javascript`; `tsx` extends `typescript` and adds JSX references; `jsx` is `javascript` with JSX references (the JavaScript grammar parses JSX). Every query is compiled at startup against its grammar; a pattern that fails to compile is an error, not a silent empty result.
-- `core/extract.ts`: one generic extractor (query captures → rows, parent and enclosing symbol by node containment).
-- Reused as `resolveImport` hooks: `TypescriptImportResolver`, `BunImportResolver`, `PythonImportResolver` (with `helpers/python_find_spec.py`), `ChainedImportResolver`, copied from v1 `src/indexer/resolvers/importResolvers/` into `src/languages/_shared/resolvers/`. `TypescriptImportResolver` imports `typescript`, so `typescript` is a runtime dependency in v2 (a devDependency in v1). It is pinned to 5.9.x: TypeScript 7 is the native compiler and has no `resolveModuleName`/`sys` JS API.
-- Conformance test: every pack ships fixtures and a golden `expected.json`; one shared test iterates all packs. Adding a language = add a folder, run `bun test`.
+- `pack.ts`: a `LanguagePack` with `id`, `extensions`, `grammar`, `queries`, and optional settings and hooks: `extends`, `docstringStyle`, `declarationWrappers`, `localScopes`, `ignoreRefsIn`, `keepRead`, `ownerOf`, `isExported`, `collectImports`, `resolveImport`, `normalizeSource`, `revision`.
+  - `extends` **concatenates query sources** (parent first) and inherits unset hooks.
+  - **Deviation:** `typescript` does not extend `javascript`. The JavaScript grammar parses JSX, so the JS query contains JSX patterns, and those do not compile against the TypeScript grammar. The layout is:
+    - `_shared/ecma.scm` holds patterns valid in both grammars, and `_shared/ecmaHooks.ts` the shared hooks;
+    - `javascript` = ecma + javascript.scm + jsx.scm, and `jsx` extends `javascript`;
+    - `typescript` = ecma + typescript.scm, and `tsx` extends `typescript` + jsx.scm.
+  - `ownerOf` gives out-of-line members a parent (Go receivers, Rust `impl` blocks).
+  - `collectImports` replaces captures where imports are not expressible as captures (Go import specs, Rust `use` trees).
+  - `normalizeSource` is a length-preserving rewrite for syntax the bundled grammar lacks. It is used once: TS 5.0's `export type * from` becomes `export      * from`.
+  - Every query is compiled lazily against its grammar. A pattern that fails to compile makes every file of that language a `parse_error` carrying the compile error, and the conformance test checks that every pack compiles.
+  - A parse that needs error recovery still yields facts. The file stays `indexed`, with `files.error = "N syntax errors, first at L:C"`.
+- `core/extract.ts`: one generic extractor. It maps query captures to rows, and finds parents and enclosing symbols by node containment. The rules:
+  - **Earliest pattern wins** for a name node.
+  - Declarations of the same node are siblings (`const { a, b } = x`).
+  - **Locals** (`constant`/`variable` inside a local scope) are dropped.
+  - **Docstrings** come from preceding comments (skipping attributes and decorators) or a body string (Python).
+  - **Signatures** run up to the body.
+  - Refs at a declaration name or an import binding are dropped. At one position the more specific kind wins (`read` < `type` < the rest).
+- `resolveImport` hooks in `src/languages/_shared/resolvers/` return `file | directory | external | unresolved`.
+  - The v1 resolvers were tied to v1's global state and result types, so their logic was ported rather than copied:
+    - `ecma.ts`: v1's `TypescriptImportResolver` + `BunImportResolver`. It uses the nearest tsconfig/jsconfig with `extends`, `paths` and solution-style `references`, then `ts.resolveModuleName`, then `Bun.resolveSync` for assets and plain JS.
+    - `python.ts`: the static part of v1's `PythonImportResolver`, covering relative imports and absolute imports from the root or `src/`. The `importlib` subprocess (`python_find_spec.py`) is dropped: it only told stdlib from packages, and query-time resolution would spawn a process per import.
+  - New: `go.ts` (module path from the nearest `go.mod`) and `rust.ts` (`crate::`/`self::`/`super::`/crate-root paths to `x.rs` or `x/mod.rs`; trailing item segments are dropped).
+  - `ChainedImportResolver` is not needed: each language has one resolver function with internal fallbacks. `TypescriptImportResolver` imports `typescript`, so `typescript` is a runtime dependency in v2 (a devDependency in v1). It is pinned to 5.9.x: TypeScript 7 is the native compiler and has no `resolveModuleName`/`sys` JS API.
+- Conformance test: every first-class pack has fixtures and a golden `expected.json` in `tests/languages/fixtures/<lang>/` (test data stays out of `src/`); one shared test iterates all folders and checks every pack has a fixture.
 
 ### Query-time resolution (`core/resolve.ts`)
 - Usages of a symbol = `refs` by name (and aliases from `imports`), each classified: **same file**, **imported** (binding resolves to the defining file, following re-export chains), **member by name**, or **name only**. Files without symbol support contribute labelled text matches.
+- Import resolution runs here, through the pack's `resolveImport`, memoised per process by `(importing directory, specifier)`. The memo is invalidated when a freshness pass adds or removes files, or a tsconfig/go.mod/Cargo.toml changes. To find the importers of file X, only imports whose specifier could name X are resolved: last path segment or module name equals X's basename, or the directory name for index/mod/__init__ files.
 - Callees = `call` refs inside a symbol, resolved through local definitions then import bindings; otherwise external.
 
 ### Tools (MCP and CLI share one implementation)
@@ -112,7 +137,7 @@ Copied (and adapted to v2 paths and interfaces) from `../agentic_indexer_mcp`; n
 
 | v1 source | v2 destination |
 |---|---|
-| `src/indexer/resolvers/importResolvers/*` (+ `helpers/python_find_spec.py`) | `src/languages/_shared/resolvers/` |
+| `src/indexer/resolvers/importResolvers/*`: resolution logic ported (TS/Bun, static Python); `python_find_spec.py` and `ChainedImportResolver` dropped | `src/languages/_shared/resolvers/` |
 | `src/config/` loader and types (trimmed, validated with zod) | `src/config/` |
 | `src/utils/logger`, `FileLogger` (without global state) | `src/utils/` |
 | `src/utils/LspClient.ts` | `src/addons/lsp/` |
@@ -137,7 +162,9 @@ Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callE
    - Extraction sits behind the `Extractor` interface (`core/extractor.ts`). Until Phase 3 the CLI uses `TEXT_ONLY_EXTRACTOR`, so every text file is `text_only`.
    - CLI: `index`, `watch`, and `doctor` on the v2 store (it refreshes first, as tools will; `--no-refresh` checks the stored state).
    - Doctor on unHussle: every freshness target is at 0. The symbol targets wait for Phase 3 (see `docs/baselines.md`).
-3. **Language packs and generic extractor**: full packs with golden fixtures and import resolution for **TypeScript, TSX, JavaScript, JSX, Python, Go, Rust**, in that order (TS/TSX/JS first because unHussle's UI layer is where v1 fails most).
+3. **Language packs and generic extractor** (done): full packs with golden fixtures and import resolution for **TypeScript, TSX, JavaScript, JSX, Python, Go, Rust**, in that order (TS/TSX/JS first because unHussle's UI layer is where v1 fails most).
+   - Result on unHussle: every target passes except usage recall (76.5%, v1 54.1%). The remaining gap is almost entirely word-boundary mentions that are not usages (object keys, strings, JSX text, comments, import path segments), which Phase 4's `references` reports as labelled text mentions. Details are in `docs/baselines.md`.
+   - The same results hold on v1's repository and on this one (100% export recall, 0 files without symbols).
    - TS/TSX/JS/JSX and Python reuse the v1 import resolvers.
    - Go: new `resolveImport` hook mapping import paths to package directories via `go.mod` module path; export = capitalised name.
    - Rust: new hook for `use`/`mod` paths within a crate (`Cargo.toml`, `mod.rs`/file modules); export = `pub`. unHussle's `src-tauri` is the test bed.

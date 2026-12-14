@@ -1,0 +1,44 @@
+{
+  "lib.rs": {
+    "warning": null,
+    "symbols": [
+      "6-6 module config @6:5 | mod config;",
+      "7-7 module routes (exported) @7:9 | pub mod routes;",
+      "10-10 constant MAX (exported) @10:11 | pub const MAX: usize = 10; | doc: Maximum users.",
+      "14-17 struct User (exported) @14:12 | pub struct User | doc: A user.",
+      "15-15 field User.name (exported) @15:9 | pub name: String",
+      "16-16 field User.age @16:5 | age: u32",
+      "19-21 trait Greeter (exported) @19:11 | pub trait Greeter",
+      "20-20 method Greeter.greet (exported) @20:8 | fn greet(&self) -> String;",
+      "24-26 method User.greet (exported) @24:8 | fn greet(&self) -> String",
+      "31-35 method User.new (exported) @31:12 | pub fn new(name: &str) -> Self | doc: Creates a user.",
+      "38-38 function helper @38:4 | fn helper()"
+    ],
+    "imports": [
+      "2 named HashMap <- HashMap from std::collections",
+      "3 module config <- config from crate::config",
+      "3 named Cfg <- Settings from crate::config",
+      "3 glob * <- * from crate::config::db",
+      "4 named parse <- parse from super::util",
+      "6 module config <- config from self::config",
+      "7 module routes <- routes from self::routes"
+    ],
+    "refs": [
+      "15:15 type String in User.name",
+      "20:24 type String in Greeter.greet",
+      "23:6 inherit Greeter in <module>",
+      "23:18 type User in <module>",
+      "24:24 type String in User.greet",
+      "25:9 call format in User.greet",
+      "29:6 type User in <module>",
+      "31:31 type Self in User.new",
+      "32:29 call std::env.var in User.new",
+      "32:34 env KEY in User.new",
+      "32:40 call std::env::var(\"KEY\").unwrap in User.new",
+      "33:19 read Cfg in User.new",
+      "33:24 call Cfg.load in User.new",
+      "34:9 new User in User.new",
+      "34:22 call parse in User.new"
+    ]
+  }
+}

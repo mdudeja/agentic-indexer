@@ -1,0 +1,66 @@
+{
+  "button.jsx": {
+    "warning": null,
+    "symbols": [
+      "5-14 function Button (exported) @5:25 | function Button({ label }) | doc: A button that counts clicks.",
+      "7-7 function Button.onClick @7:9 | onClick = () =>"
+    ],
+    "imports": [
+      "1 default React <- default from react",
+      "1 named useState <- useState from react",
+      "2 named Icon <- Icon from ./icon"
+    ],
+    "refs": [
+      "6:29 call useState in Button",
+      "7:25 call setCount in Button.onClick",
+      "10:8 jsx Icon in Button"
+    ]
+  },
+  "service.js": {
+    "warning": null,
+    "symbols": [
+      "7-7 constant API_URL @7:7 | API_URL = process.env.API_URL | doc: Base URL for the API.",
+      "8-8 variable counter (exported) @8:5 | counter = 0",
+      "14-18 function loadConfig (exported) @14:23 | async function loadConfig(path) | doc: Loads a config file.\\n@param {string} path",
+      "20-28 class Service (exported) @20:14 | class Service extends Base",
+      "21-21 field Service.#secret @21:3 | #secret = 1",
+      "22-22 field Service.instances @22:10 | static instances = 0",
+      "24-27 method Service.start @24:3 | start()",
+      "30-33 function handler (exported) @30:14 | handler = async (event) =>",
+      "35-37 function render (exported) @35:10 | function render()",
+      "39-41 function legacy (exported) @39:9 | exports.legacy = function ()"
+    ],
+    "imports": [
+      "1 namespace fs <- * from node:fs",
+      "2 named join <- join from path",
+      "2 named resolvePath <- resolve from path",
+      "3 default Default <- default from ./utils.js",
+      "3 namespace utils <- * from ./utils.js",
+      "4 side_effect - <- - from ./polyfill.js",
+      "44 reexport_all * <- * from ./shared.js",
+      "45 reexport aid <- helper from ./helpers.js"
+    ],
+    "refs": [
+      "1:12 call require in <module>",
+      "2:40 call require in <module>",
+      "7:29 env API_URL in API_URL",
+      "15:15 read fs in loadConfig",
+      "15:18 call fs.readFileSync in loadConfig",
+      "15:31 call join in loadConfig",
+      "16:18 read utils in loadConfig",
+      "16:24 call utils.parse in loadConfig",
+      "17:14 new Config in loadConfig",
+      "17:29 read API_URL in loadConfig",
+      "20:30 inherit Base in Service",
+      "25:5 read counter in Service.start",
+      "26:17 call this.run in Service.start",
+      "26:21 read loadConfig in Service.start",
+      "31:25 throw MissingEvent in handler",
+      "32:10 call Default in handler",
+      "36:17 jsx Panel.Header in render",
+      "36:31 read API_URL in render",
+      "36:41 jsx Item in render",
+      "40:10 call render in legacy"
+    ]
+  }
+}

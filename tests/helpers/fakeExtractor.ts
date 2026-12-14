@@ -37,7 +37,6 @@ export const FAKE_EXTRACTOR: Extractor = {
           localName: imp[1]!,
           importedName: 'default',
           sourceModule: imp[2]!,
-          resolvedPath: null,
           kind: 'default',
           line: lineNo,
         })
@@ -53,6 +52,6 @@ export const FAKE_EXTRACTOR: Extractor = {
         })
       }
     })
-    return facts
+    return { facts, warning: null }
   },
 }

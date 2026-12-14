@@ -5,7 +5,7 @@ import { col, table, type RowOf } from './table'
  * extractor version or the index settings change, the index tables are dropped and rebuilt.
  * Bump `SCHEMA_VERSION` whenever a table below changes.
  */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 // ---------------------------------------------------------------------------------------------
 // Persistent tables: survive index rebuilds.
@@ -85,7 +85,7 @@ export const symbols = table(
 )
 
 export type RefKind =
-  'call' | 'new' | 'type' | 'jsx' | 'inherit' | 'env' | 'throw'
+  'call' | 'new' | 'type' | 'jsx' | 'inherit' | 'env' | 'throw' | 'read'
 
 export const refs = table(
   'refs',
@@ -115,7 +115,6 @@ export const imports = table(
     localName: col.text('local_name'),
     importedName: col.nullableText('imported_name'),
     sourceModule: col.text('source_module'),
-    resolvedPath: col.nullableText('resolved_path'),
     kind: col.text('kind'),
     line: col.int('line'),
   },
@@ -124,7 +123,6 @@ export const imports = table(
       ['imports_file', 'file_path'],
       ['imports_local', 'local_name'],
       ['imports_imported', 'imported_name'],
-      ['imports_resolved', 'resolved_path'],
     ],
   },
 )

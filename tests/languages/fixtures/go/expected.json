@@ -1,0 +1,48 @@
+{
+  "server.go": {
+    "warning": null,
+    "symbols": [
+      "11-11 constant MaxConns (exported) @11:7 | MaxConns = 10 | doc: MaxConns limits connections.",
+      "13-13 variable debug @13:5 | debug = false",
+      "16-20 struct Server (exported) @16:6 | Server struct | doc: Server serves HTTP.",
+      "18-18 field Server.Addr (exported) @18:2 | Addr string",
+      "19-19 field Server.db @19:2 | db *store.DB",
+      "22-24 interface Handler (exported) @22:6 | Handler interface",
+      "23-23 method Handler.Serve (exported) @23:2 | Serve(w Writer) error",
+      "27-33 method Server.Start (exported) @27:18 | func (s *Server) Start() error | doc: Start runs the server.",
+      "35-37 function helper @35:6 | func helper(s *Server)"
+    ],
+    "imports": [
+      "4 namespace fmt <- * from fmt",
+      "5 namespace chi <- * from github.com/go-chi/chi/v5",
+      "6 namespace store <- * from example.com/app/internal/store",
+      "7 side_effect - <- - from embed"
+    ],
+    "refs": [
+      "17:8 type store.Base in Server",
+      "18:7 type string in Server.Addr",
+      "19:14 type store.DB in Server.db",
+      "23:10 type Writer in Handler.Serve",
+      "23:18 type error in Handler.Serve",
+      "27:10 type Server in Server.Start",
+      "27:26 type error in Server.Start",
+      "28:13 call os.Getenv in Server.Start",
+      "28:20 env PORT in Server.Start",
+      "29:7 read chi in Server.Start",
+      "29:11 call chi.NewRouter in Server.Start",
+      "30:9 new Config in Server.Start",
+      "30:16 read Port in Server.Start",
+      "31:2 read fmt in Server.Start",
+      "31:6 call fmt.Println in Server.Start",
+      "31:14 read MaxConns in Server.Start",
+      "32:14 call s.db.Open in Server.Start",
+      "32:19 read store in Server.Start",
+      "32:25 read store.DefaultPath in Server.Start",
+      "35:16 type Server in helper",
+      "36:2 call run in helper",
+      "36:8 read s.Start in helper",
+      "36:19 read cfg.Limits in helper",
+      "36:26 read cfg.Limits.MaxConns in helper"
+    ]
+  }
+}

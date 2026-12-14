@@ -15,8 +15,7 @@ v2 is being built phase by phase (see *Phases* in the plan). Directories listed 
 Done:
 - Phase 1: scaffold, inventory, `doctor`, v1 baselines in [docs/baselines.md](docs/baselines.md).
 - Phase 2: store, `indexFile`, `ensureFresh`, watcher leader, `index`/`watch` commands, `doctor` on the v2 store.
-
-Until Phase 3 the CLI indexes with `TEXT_ONLY_EXTRACTOR` (set in `src/cli/openContext.ts`).
+- Phase 3: generic extractor, language packs (JS, JSX, TS, TSX, Python, Go, Rust + 22 baseline languages), import resolvers, conformance suite.
 
 ### v1 is a read-only reference
 
@@ -48,12 +47,15 @@ src/
                extractor.ts   Extractor interface (implemented by the pack registry)
                freshness.ts   ensureFresh(scope): stat, compare, re-index, reconcile
                indexFile.ts   read + classify + extract + atomic replace for one file
-               extract.ts     generic extractor: query captures -> rows
+               extract.ts     generic extractor: query captures -> symbols, refs, imports
                resolve.ts     query-time resolution of usages and callees
                doctor/        index correctness checks (the regression gate):
                               IndexReader interface, regex oracles, checks, v1 reader
-  languages/   index.ts registry; <lang>/{pack.ts, tags.scm, fixtures/, expected.json}
-               _shared/resolvers/   import resolvers reused from v1
+  languages/   index.ts (pack lists, defaultRegistry), registry.ts (PackRegistry = Extractor),
+               types.ts (LanguagePack, capture vocabulary), baseline.ts (upstream-only packs)
+               <lang>/{pack.ts, <lang>.scm}
+               _shared/ecma.scm, jsx.scm, ecmaHooks.ts (shared by JS and TS)
+               _shared/resolvers/   import resolvers (ecma, python, go, rust), query-time
   store/       table.ts (table helper), schema.ts, fts.ts, IndexStore.ts (file-scoped writes,
                read queries, dirty marks, watcher leadership)
   tools/       search, outline, read, references, graph, map, status
@@ -67,7 +69,8 @@ src/
 tests/         bun tests mirroring src/. helpers/: tempWorkspace (throwaway workspaces,
                optionally git repos), tempIndex (+ open store, fake extractor, `age()`
                to move mtimes out of the racy window), waiting (EventLog: await hook
-               events instead of sleeping). Pack conformance tests live with the packs
+               events instead of sleeping). languages/: pack conformance suite, with
+               fixtures/<lang>/{source files, expected.json}, plus resolver and registry tests
 docs/          plan, baselines
 ```
 
@@ -82,13 +85,31 @@ docs/          plan, baselines
 
 ## Adding or changing a language
 
+A pack is data first: query files plus a `LanguagePack` object (`src/languages/types.ts`). The generic extractor (`src/core/extract.ts`) turns captures into rows; it must stay free of per-language branches.
+
 1. Make sure the grammar exists in `tree-sitter-wasm` (`node_modules/tree-sitter-wasm/out/<lang>/`).
-2. Create `src/languages/<lang>/pack.ts`: `{ id, extensions, grammar, extends?, resolveImport?, isExported?, docstringStyle? }`.
-3. Write `src/languages/<lang>/tags.scm` using the standard tree-sitter captures (`@definition.*`, `@reference.*`, `@name`, `@doc`) plus `@import.*` and `@export`.
-   - `extends` concatenates the parent's query before yours: `typescript` extends `javascript`, `tsx` extends `typescript`.
-   - Don't rely on upstream `tags.scm` for first-class languages. The TS/TSX ones only cover TS-specific syntax, Python's has no methods or imports, and none has import or export captures.
-4. Add `fixtures/` (small but realistic source files) and a golden `expected.json`.
-5. Register the pack in `src/languages/index.ts` and run `bun run test`. The shared conformance test covers every pack. No other file should need to change.
+2. Write `src/languages/<lang>/<lang>.scm`. Import it in `pack.ts` with `import q from './<lang>.scm' with { type: 'text' }`. Capture vocabulary:
+   - `@definition.<kind>` + `@name`: a declaration. Kinds are free-form (`function`, `method`, `class`, `struct`, `field`, `constant`, ...). `constant`/`variable` definitions inside a `localScopes` node are locals and are dropped.
+   - `@reference.<kind>` + `@name` (+ `@qualifier` for `obj.member`): kinds are `call`, `new`, `type`, `jsx`, `inherit`, `env`, `throw`, `read`.
+     - `read` (a value use) is kept only when the file binds the name: one of its imports or top-level declarations, a qualifier that is an import, or the pack's `keepRead`. So `(identifier) @name @reference.read` is safe to add.
+     - At one position the more specific kind wins (`read` < `type` < the rest).
+   - `@import.source` + `@import.name`/`@import.alias`/`@import.default`/`@import.namespace`/`@import.wildcard`: one row per binding. Write one pattern per binding shape, so each specifier is its own match.
+   - `@reexport.source` + `@reexport.name`/`@reexport.alias`/`@reexport.namespace`; no name means `export *`.
+   - `@export.name`: a local name exported elsewhere in the file.
+   - When two patterns capture the same name node, the **earlier pattern wins**. Put specific patterns (methods) before general ones (functions).
+   - Every node type must exist in the grammar, or the query fails to compile and every file of that language becomes a `parse_error`.
+   - Don't rely on upstream `tags.scm` for first-class languages: it is thin and has no import or export captures.
+3. Write `src/languages/<lang>/pack.ts` with `id`, `extensions`, `grammar`, `queries`, and only the settings and hooks the language needs:
+   - `docstringStyle`, `declarationWrappers` (where docs and `export` live), `localScopes`, `ignoreRefsIn`.
+   - `isExported`, `ownerOf` (parent for out-of-line members: Go receivers, Rust `impl`), `keepRead`.
+   - `collectImports` (when imports can't be expressed as captures: Go, Rust), `resolveImport` (query-time, in `_shared/resolvers/`).
+   - `normalizeSource` (length-preserving rewrite of syntax the grammar lacks).
+   - `extends` reuses a parent pack's queries (parent first) and hooks. It only works when the parent's queries compile against your grammar. JSX patterns don't compile in the TS grammar, which is why TS shares `_shared/ecma.scm` with JS instead of extending it.
+   - Queries, settings and hook source text are part of the index version, so editing them rebuilds indexes automatically. Bump `revision` when a *helper* that a hook calls changes (e.g. `goImportLocalName`), since that is not covered. Bump `EXTRACT_LOGIC_VERSION` in `core/extract.ts` when the extractor's own output changes.
+4. Add realistic files to `tests/languages/fixtures/<lang>/` (excluded from `tsc` and Prettier, since their line numbers are part of the goldens; the golden `expected.json` sits next to them). Generate the golden with `UPDATE_GOLDEN=1 bun test tests/languages`, then **read every line of `expected.json`** and fix the pack until it is right. The golden is the spec, not a snapshot of whatever came out.
+5. Add the pack to `FIRST_CLASS_PACKS` in `src/languages/index.ts`, add an oracle in `src/core/doctor/oracles.ts`, and add resolver tests in `tests/languages/resolvers.test.ts`.
+
+Languages with only an upstream `tags.scm` go in `src/languages/baseline.ts` as one line: definitions and references, no imports or exports.
 
 ## Tools
 

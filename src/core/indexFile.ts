@@ -94,8 +94,12 @@ async function extractText(
     return { row: { ...row, status: 'text_only' }, facts: NO_FACTS }
   }
   try {
-    const facts = await ctx.extractor.extract(base.path, text, language)
-    return { row: { ...row, status: 'indexed' }, facts }
+    const { facts, warning } = await ctx.extractor.extract(
+      base.path,
+      text,
+      language,
+    )
+    return { row: { ...row, status: 'indexed', error: warning }, facts }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return {

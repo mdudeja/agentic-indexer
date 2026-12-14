@@ -1,0 +1,99 @@
+{
+  "store.ts": {
+    "warning": null,
+    "symbols": [
+      "8-11 enum Status (exported) @8:13 | enum Status | doc: Statuses a task can be in.",
+      "9-9 member Status.Open @9:3 | Open = 'open'",
+      "10-10 member Status.Done @10:3 | Done",
+      "13-15 enum Flag (exported) @13:19 | const enum Flag",
+      "14-14 member Flag.A @14:3 | A",
+      "18-22 interface Repository (exported) @18:18 | interface Repository<T> extends Reader<T> | doc: Reads and writes tasks.",
+      "20-20 method Repository.find @20:3 | find(id: string): Promise<T | null> | doc: Finds one item.",
+      "21-21 property Repository.size @21:12 | readonly size: number",
+      "24-27 type TaskInput (exported) @24:13 | type TaskInput =",
+      "25-25 property TaskInput.title @25:3 | title: string",
+      "26-26 method TaskInput.run @26:3 | run(): void",
+      "29-29 type Handler @29:6 | type Handler = (task: Task) => void",
+      "31-37 class BaseStore (exported) @31:23 | abstract class BaseStore<T> implements Repository<T>",
+      "32-32 field BaseStore.items @32:13 | protected items: T[] = []",
+      "33-33 method BaseStore.find @33:12 | abstract find(id: string): Promise<T | null>",
+      "34-36 method BaseStore.size @34:7 | get size(): number",
+      "39-47 class TaskStore (exported) @39:14 | class TaskStore extends BaseStore<Task>",
+      "40-40 field TaskStore.key @40:20 | private readonly key = process.env.STORE_KEY",
+      "42-46 method TaskStore.find @42:9 | async find(id: string): Promise<Task | null>",
+      "49-53 module Internal (exported) @49:18 | namespace Internal",
+      "50-52 function Internal.reset (exported) @50:19 | function reset(store: TaskStore): void",
+      "55-55 function external @55:18 | function external(name: string): number",
+      "57-62 function createStore (exported) @57:17 | function createStore(projects: P[], onChange?: Handler): TaskStore"
+    ],
+    "imports": [
+      "1 named P <- Project from @c/types",
+      "1 named Task <- Task from @c/types",
+      "2 named db <- db from ./db",
+      "3 namespace fs <- * from fs",
+      "4 reexport Area <- Area from ./areas",
+      "5 reexport_namespace schemas <- * from ./schemas",
+      "63 reexport_all * <- * from ./types",
+      "64 reexport_namespace models <- * from ./models"
+    ],
+    "refs": [
+      "18:29 type T in Repository",
+      "18:40 inherit Reader in Repository",
+      "18:47 type T in Repository",
+      "20:21 type Promise in Repository.find",
+      "20:29 type T in Repository.find",
+      "29:23 type Task in Handler",
+      "31:33 type T in BaseStore",
+      "31:47 inherit Repository in BaseStore",
+      "31:58 type T in BaseStore",
+      "32:20 type T in BaseStore.items",
+      "33:30 type Promise in BaseStore.find",
+      "33:38 type T in BaseStore.find",
+      "39:32 inherit BaseStore in TaskStore",
+      "39:42 type Task in TaskStore",
+      "40:38 env STORE_KEY in TaskStore.key",
+      "42:27 type Promise in TaskStore.find",
+      "42:35 type Task in TaskStore.find",
+      "43:24 read db in TaskStore.find",
+      "43:27 call db.select in TaskStore.find",
+      "44:18 type Task in TaskStore.find",
+      "50:32 type TaskStore in Internal.reset",
+      "51:11 call store.find in Internal.reset",
+      "57:39 type P in createStore",
+      "57:55 type Handler in createStore",
+      "57:65 type TaskStore in createStore",
+      "61:14 new TaskStore in createStore"
+    ]
+  },
+  "view.tsx": {
+    "warning": null,
+    "symbols": [
+      "5-8 type Props @5:6 | type Props =",
+      "6-6 property Props.tasks @6:3 | tasks: Task[]",
+      "7-7 property Props.onOpen @7:3 | onOpen: (task: Task) => void",
+      "11-22 function TaskList (exported) @11:17 | function TaskList({ tasks, onOpen }: Props) | doc: Lists tasks as cards.",
+      "24-24 function byTitle (exported) @24:14 | byTitle = (a: Task, b: Task) =>"
+    ],
+    "imports": [
+      "1 named useMemo <- useMemo from react",
+      "2 named Card <- Card from @/components/ui",
+      "2 named Badge <- Badge from @/components/ui",
+      "3 named Task <- Task from @c/types"
+    ],
+    "refs": [
+      "6:10 type Task in Props.tasks",
+      "7:18 type Task in Props.onOpen",
+      "11:45 type Props in TaskList",
+      "12:18 call useMemo in TaskList",
+      "12:43 call [...tasks].sort in TaskList",
+      "12:48 read byTitle in TaskList",
+      "15:15 call sorted.map in TaskList",
+      "16:10 jsx Card in TaskList",
+      "16:44 call onOpen in TaskList",
+      "17:12 jsx Badge in TaskList",
+      "24:28 type Task in byTitle",
+      "24:37 type Task in byTitle",
+      "24:54 call a.title.localeCompare in byTitle"
+    ]
+  }
+}

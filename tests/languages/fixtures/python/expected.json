@@ -1,0 +1,54 @@
+{
+  "repo.py": {
+    "warning": null,
+    "symbols": [
+      "8-8 variable MAX_SIZE (exported) @8:1 | MAX_SIZE = 10",
+      "9-9 variable _private @9:1 | _private = 1",
+      "12-27 class Repo (exported) @12:7 | class Repo(Base, mixins.Audit) | doc: Stores users.",
+      "15-15 field Repo.limit (exported) @15:5 | limit = 5",
+      "17-18 method Repo.__init__ (exported) @17:9 | def __init__(self, db)",
+      "20-24 method Repo.size (exported) @21:9 | def size(self) -> int | doc: Number of users.",
+      "26-27 method Repo._hidden @26:9 | def _hidden(self)",
+      "30-35 function load (exported) @30:5 | def load(path: str) -> User",
+      "33-34 function load.inner @33:9 | def inner()",
+      "38-40 class Settings (exported) @39:7 | class Settings",
+      "40-40 field Settings.debug (exported) @40:5 | debug: bool = False",
+      "43-44 function fetch_all (exported) @43:11 | async def fetch_all(repo: \"Repo\") -> list[User]"
+    ],
+    "imports": [
+      "2 namespace os <- * from os",
+      "3 namespace osp <- * from os.path",
+      "4 named User <- User from .models",
+      "4 named G <- Group from .models",
+      "5 named helpers <- helpers from ..util",
+      "6 glob * <- * from typing"
+    ],
+    "refs": [
+      "12:12 inherit Base in Repo",
+      "12:25 inherit mixins.Audit in Repo",
+      "21:23 type int in Repo.size",
+      "24:16 call len in Repo.size",
+      "27:15 throw NotFound in Repo._hidden",
+      "30:16 type str in load",
+      "30:24 type User in load",
+      "31:11 read os in load",
+      "31:14 read os.environ in load",
+      "31:23 env API_KEY in load",
+      "32:13 read os in load",
+      "32:16 call os.getenv in load",
+      "32:24 env OTHER in load",
+      "34:16 read helpers in load.inner",
+      "34:24 call helpers.parse in load.inner",
+      "35:12 call Repo in load",
+      "35:17 read G in load",
+      "35:20 call Repo(G).load in load",
+      "35:25 read osp in load",
+      "35:29 call osp.join in load",
+      "35:40 read MAX_SIZE in load",
+      "40:12 type bool in Settings.debug",
+      "43:38 type list in fetch_all",
+      "43:43 type User in fetch_all",
+      "44:35 call repo.iter in fetch_all"
+    ]
+  }
+}

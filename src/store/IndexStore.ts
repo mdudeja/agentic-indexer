@@ -196,14 +196,13 @@ export class IndexStore {
       for (const row of facts.imports) {
         this.db
           .query(
-            'INSERT INTO imports (file_path, local_name, imported_name, source_module, resolved_path, kind, line) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO imports (file_path, local_name, imported_name, source_module, kind, line) VALUES (?, ?, ?, ?, ?, ?)',
           )
           .run(
             file.path,
             row.localName,
             row.importedName,
             row.sourceModule,
-            row.resolvedPath,
             row.kind,
             row.line,
           )

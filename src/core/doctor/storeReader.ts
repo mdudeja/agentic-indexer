@@ -54,7 +54,7 @@ export class StoreIndexReader implements IndexReader {
     const language = this.ctx.extractor.languageFor(path)
     if (!language) return NO_FACTS
     try {
-      return await this.ctx.extractor.extract(path, text, language)
+      return (await this.ctx.extractor.extract(path, text, language)).facts
     } catch {
       return NO_FACTS
     }
