@@ -1,0 +1,143 @@
+# Agentic Indexer v2: a verifiable index with a smaller core
+
+## Context
+
+The indexer exists so agents (and people) can navigate a codebase without reading every file. In practice agents still fall back to grep/sed because the index does not match the code. Measured against `../../ECN/unHussle` (repo nearly unchanged since its last index, so these are indexer faults):
+
+| Finding | Evidence | Root cause |
+|---|---|---|
+| Whole UI layer invisible | 115/115 `.tsx` files and the `.js` file have 0 symbols, imports, calls; 135 of 1048 exported declarations missing | `TreeSitterIndexer.loadLanguage` looks for `queries/<lang>/tags.scm`; only `typescript` and `python` exist. `extractSymbols` returns empty with no error and the file is still recorded as indexed |
+| "Who uses X" incomplete | 1619 of 2381 using-files found (68%); 18% via a resolved link; 118 of 762 sampled symbols get nothing | Cross-file calls resolve to an import row, not the target symbol; lookup falls back to `callee_name` matching; only calls are tracked (no type, JSX, callback uses) |
+| Stale rows in "fresh" files | 17 symbols at wrong lines in files whose hash matches; hundreds of `database is locked` | `IndexPipeline.runOnFile` saves the file hash before symbols, not in one transaction; no `busy_timeout`; every `serve` process runs its own watcher (duplicate work at the same millisecond) |
+| Symbols never updated | — | `SymbolRepository.upsert` skips rows whose id (hash of name/kind/line/col/signature) already exists, so `end_line`, parent, docstring go stale; `upsert([])` is a no-op so emptied files keep symbols |
+| No reconcile with disk | 6 deleted files still indexed; 45 fonts/images indexed as `unknown` (732k "tokens") | Watcher uses `ignoreInitial`, nothing diffs disk vs DB at startup or query time; no binary/size filter |
+| Tools push agents away | no text search; semantic mode errors when embedder is off; ambiguity returns an error; 2705 local `const`s pollute symbol search | Tool design |
+| Costly to extend | ~4,000 lines and 10 steps per language; LSP hover-string parsing; fixed `Bun.sleep` waits | Imperative per-language adapters, resolvers, enhancers |
+
+Decisions taken with the user: **replace the core**, **redesign the tool surface freely**, **LLM docstrings and embeddings become optional add-ons, off by default** (writing docstrings into source stays available as an opt-in), **first-class languages: Go, Rust, JS/TS/JSX/TSX, Python**, **v2 is a new repository built from scratch** (`agentic_indexer_v2`). The old project (`../agentic_indexer_mcp`, "v1") is a read-only reference: it is not patched, and only the modules listed under *Reused from v1* are copied over.
+
+## Design principles
+
+1. **The index is a cache of the working tree, verified on every query.** A tool never answers from a row it has not checked against disk.
+2. **Store per-file facts only; resolve cross-file links at query time.** Re-indexing one file can then never leave another file's data wrong.
+3. **One atomic replace per file.** Delete and re-insert all rows for a file plus its `files` row in a single transaction.
+4. **A language is data, not code.** A query file plus a small manifest; optional hooks only where a language needs them.
+5. **Fail loudly, degrade visibly.** Missing language support or parse errors show up in `status` and as a footer on affected answers; text search always works.
+6. **Enrichment never blocks.** LSP, LLM summaries and embeddings are optional layers on top.
+
+## Target architecture
+
+```
+src/
+  core/        inventory.ts  freshness.ts  indexFile.ts  extract.ts  resolve.ts  doctor.ts
+  languages/   index.ts (registry)  <lang>/{pack.ts, tags.scm, fixtures/, expected.json}
+               _shared/resolvers/   (import resolvers reused from v1)
+  store/       schema.ts  IndexStore.ts (file-scoped writes, read queries)
+  tools/       search.ts outline.ts read.ts references.ts graph.ts map.ts status.ts
+  server/      registers tools/* over MCP          index.ts: same tools as CLI commands
+  addons/      lsp/  summaries/  embeddings/       (optional)
+  watcher/     marks files dirty; one leader per workspace
+```
+
+### Store (SQLite, schema-versioned cache)
+- `meta(schema_version, extractor_version)`. On mismatch the index tables are dropped and rebuilt (a full rebuild without LSP takes seconds). Drizzle stays for typed queries; migrations are no longer needed for index tables. `tool_usage` is kept across rebuilds.
+- `files(path, size, mtime_ms, hash, language, status, error, line_count, indexed_at)` with `status ∈ indexed | text_only | parse_error | skipped`.
+- `symbols(file_path, name, qualified_name, kind, parent, start_line, end_line, name_line, name_col, signature, docstring, exported)`. Only module-level declarations, type/class members and nested functions; local variables are not stored. Symbols are addressed by a readable handle `path#Qualified.name`.
+- `refs(file_path, name, kind, qualifier, line, col, enclosing_symbol)` with `kind ∈ call | new | type | jsx | inherit | env | throw`. Replaces `call_sites`, `call_edges`, `exceptions`, `env_vars`.
+- `imports(file_path, local_name, imported_name, source_module, resolved_path, kind, line)`, one row per binding, including re-exports.
+- `symbols_fts` (FTS5 over split identifiers, signature, docstring, path) for ranked keyword search with no external service.
+- `PRAGMA busy_timeout`, `BEGIN IMMEDIATE` per file. Writes are idempotent, so concurrent processes are harmless.
+
+### Freshness (`core/freshness.ts`)
+- `ensureFresh(scope)` wraps every tool handler. File scope: stat, compare size+mtime, re-hash and re-index if changed. Repo scope: reconcile inventory vs `files` (add, change, delete), skipped when the watcher leader reports clean.
+- Inventory from `git ls-files -co --exclude-standard` via the existing `simple-git` dependency, falling back to `FileManager.isPathIgnored`; config `ignore_patterns` applied on top. Binary (NUL sniff) and oversized files are skipped.
+- Large backlogs (branch switch) are indexed within a time budget; the answer carries a footer naming pending files, which are covered by text search meanwhile.
+- Watcher: one leader per workspace via a lock file with pid and stale detection; it only marks files dirty and pre-warms. All `Bun.sleep` waits go.
+
+### Languages (`src/languages/<lang>/`)
+- `tags.scm` uses the standard tree-sitter vocabulary (`@definition.*`, `@reference.*`, `@name`, `@doc`) plus `@import.*` / `@export`. If a pack has none, the upstream `tree-sitter-wasm/out/<lang>/tags.scm` is used: 36 languages get baseline definitions and references with no code.
+- Upstream query files are thin and must not be relied on for first-class languages:
+  - `typescript/tags.scm` and `tsx/tags.scm` (23 lines each) only cover TS-specific syntax (interfaces, signatures, type references); upstream they inherit from `javascript`. Alone they capture no calls and miss plain functions.
+  - `python/tags.scm` (14 lines) has no methods, imports, docstrings or member references.
+  - No upstream file has `@import.*` / `@export` captures.
+  - So every first-class pack ships its own `tags.scm`, and upstream files serve only as baseline packs for other languages.
+- `pack.ts`: `{ id, extensions, grammar, extends?, resolveImport?, isExported?, docstringStyle? }`. `extends` **concatenates query sources** (parent first) and inherits unset hooks: `typescript` extends `javascript`; `tsx` extends `typescript` and adds JSX references; `jsx` is `javascript` with JSX references (the JavaScript grammar parses JSX). Every query is compiled at startup against its grammar; a pattern that fails to compile is an error, not a silent empty result.
+- `core/extract.ts`: one generic extractor (query captures → rows, parent and enclosing symbol by node containment).
+- Reused as `resolveImport` hooks: `TypescriptImportResolver`, `BunImportResolver`, `PythonImportResolver` (with `helpers/python_find_spec.py`), `ChainedImportResolver`, copied from v1 `src/indexer/resolvers/importResolvers/` into `src/languages/_shared/resolvers/`. `TypescriptImportResolver` imports `typescript`, so `typescript` is a runtime dependency in v2 (a devDependency in v1).
+- Conformance test: every pack ships fixtures and a golden `expected.json`; one shared test iterates all packs. Adding a language = add a folder, run `bun test`.
+
+### Query-time resolution (`core/resolve.ts`)
+- Usages of a symbol = `refs` by name (and aliases from `imports`), each classified: **same file**, **imported** (binding resolves to the defining file, following re-export chains), **member by name**, or **name only**. Files without symbol support contribute labelled text matches.
+- Callees = `call` refs inside a symbol, resolved through local definitions then import bindings; otherwise external.
+
+### Tools (MCP and CLI share one implementation)
+| Tool | Replaces | Behaviour |
+|---|---|---|
+| `search` | grep, find, `search_codebase` | `auto \| text \| regex \| symbol \| path`; live text search on disk (ripgrep if present, in-process otherwise); hits grouped by file with enclosing symbol; ranked candidates instead of ambiguity errors |
+| `outline` | `read_code summary` | Signature skeleton of a file, directory or glob with line ranges, within a token budget |
+| `read` | cat, sed, `read_code`, `inspect_symbol definition` | `path#Symbol`, `path:10-40` or a bare name; numbered lines read from disk |
+| `references` | `inspect_symbol references`, `inspect_imports` | Definitions, usages by confidence, importers, inheritors |
+| `graph` | `trace_code_graph`, `analyze_change_impact` | Callers/callees to depth N; impact mode lists affected files and tests |
+| `map` | `explore_architecture` | Directory roles, entry points, top symbols by usage, per-language coverage |
+| `status` | `audit_index` | Coverage, unparsed and pending files; `doctor` runs the deep check below |
+
+Conventions: 1-based lines, `path:line` everywhere, truncation with counts, a trust footer only when something is degraded, MCP server `instructions` explaining when to use each tool. `analyze_quality` modes (dead code, coupling, hotspots) return later as an `analyze` tool built on `refs`.
+
+### Add-ons (off by default)
+- **LSP**: on-demand precise definition/references/type at query time. `LspClient.ts` is reused; the enhancer pipeline is removed.
+- **Generated docstrings**: background job, never part of indexing. Providers in `src/indexer/docstrings/providers/` are reused. API keys come from env only and are no longer written into the config file.
+  - Default: stored in the index only, keyed by symbol content hash.
+  - `write_to_source: true` (opt-in): docstrings are inserted into the source file in the language's comment style (from the pack). Source then becomes the store: a deleted index is rebuilt with docstrings read back as ordinary comments, with no regeneration.
+  - Write-back safety: one write per file, only if the file hash still equals the indexed hash, never for a symbol that already has a comment; the file then goes through the normal re-index path, so there is no regeneration loop. `formatComment.ts` and the insertion logic in `s3_docstring_generator.ts` are reused.
+  - Eligibility filter before any LLM call: no existing docstring, not a test file, exported or longer than a few lines. (Today trivial test-file arrow functions are sent to the LLM.)
+  - Prompt rework (current `buildPrompt` sees only the body, sets no length, and yields quoted or name-restating text):
+    - system/user split; context = file path, enclosing symbol, signature, truncated body, names of a few callers from `refs`
+    - rules: one sentence, about 25 words, starts with a verb, states purpose and anything non-obvious, does not restate the name or signature, plain text
+    - model may answer `SKIP` for trivial symbols
+    - output sanitizer: strip quotes and fences, reject multi-paragraph or over-length output
+    - tests for prompt builder and sanitizer
+- **Embeddings**: background job keyed by content hash, stored in the index; `OllamaEmbeddingGenerator` is reused.
+
+### Reused from v1
+Copied (and adapted to v2 paths and interfaces) from `../nvim_plugins/agentic_indexer_mcp`; nothing else is copied:
+
+| v1 source | v2 destination |
+|---|---|
+| `src/indexer/resolvers/importResolvers/*` (+ `helpers/python_find_spec.py`) | `src/languages/_shared/resolvers/` |
+| `src/indexer/FileManager.ts` (`isPathIgnored` only), `src/utils/pathGlobs.ts` | `src/core/inventory.ts` fallback |
+| `src/config/` loader and types (trimmed) | `src/config/` |
+| `src/utils/logger`, `FileLogger` | `src/utils/` |
+| `src/utils/LspClient.ts` | `src/addons/lsp/` |
+| `src/indexer/docstrings/providers/*`, `formatComment.ts`, insertion logic from `steps/s3_docstring_generator.ts` | `src/addons/summaries/` |
+| `src/indexer/embedders/OllamaEmbeddingGenerator` | `src/addons/embeddings/` |
+| `tsconfig.json`, `bunfig.toml`, `.prettierrc`, `.env.template` (`IDXR_*` vars) | repo root |
+
+Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callEdgeBuiltins`, pipeline `steps/`, the v1 repositories and tools, `drizzle_migrations/`.
+
+## Phases
+
+1. **Scaffold and measure**
+   - Repo setup: `package.json` (trimmed dependencies; `typescript` as a runtime dependency; `sqlite-vec` deferred to the embeddings add-on), `tsconfig.json`, `bunfig.toml`, CLI entry, config, logger.
+   - `doctor` in `core/doctor.ts`, written against a small read interface so it can run against both the v1 index (once, to record baselines) and the v2 store. Checks: ghost files, hash mismatches, re-extract-and-diff, definition recall, usage recall vs word-boundary text search, supported-language files with no symbols. It is the regression gate for every later phase.
+   - Record v1 baselines on unHussle in `docs/baselines.md`.
+2. **Store and freshness**: `store/`, `core/inventory.ts` (git listing, binary and size filter), `core/freshness.ts`, `core/indexFile.ts` (atomic per-file replace, `busy_timeout`, `BEGIN IMMEDIATE`), watcher leader lock.
+3. **Language packs and generic extractor**: full packs with golden fixtures and import resolution for **TypeScript, TSX, JavaScript, JSX, Python, Go, Rust**, in that order (TS/TSX/JS first because unHussle's UI layer is where v1 fails most).
+   - TS/TSX/JS/JSX and Python reuse the v1 import resolvers.
+   - Go: new `resolveImport` hook mapping import paths to package directories via `go.mod` module path; export = capitalised name.
+   - Rust: new hook for `use`/`mod` paths within a crate (`Cargo.toml`, `mod.rs`/file modules); export = `pub`. unHussle's `src-tauri` is the test bed.
+   - Other upstream-tagged languages run as baseline packs (definitions and references, no import resolution).
+4. **Resolution and tools**: `core/resolve.ts`, the seven tools, CLI parity, response conventions.
+5. **Add-ons**: LSP on demand, summaries, embeddings; then `analyze`.
+6. **Docs**: keep `AGENTS.md` current with each phase; write `README.md` (install, MCP setup, tools, configuration).
+
+## Verification
+
+- `bun run lint` and `bun run test` after each phase; new tests for store, freshness, extractor, resolution, each tool, and the pack conformance suite.
+- `agentic-indexer doctor --cwd ../../ECN/unHussle` targets (the "today" figures are v1 numbers, re-measured in Phase 1):
+  - 0 ghost files, 0 hash mismatches, 0 re-extract diffs
+  - 0 supported-language files without symbols unless genuinely empty (today: 116)
+  - exported-declaration recall ≥ 99% (today 87%)
+  - usage recall ≥ 97% vs word-boundary search, remainder labelled as text mentions (today 68%)
+- Freshness: edit, add, delete and rename files with no server running, then query; switch git branches; each answer must match disk on the first call.
+- Concurrency: three `serve` processes on one workspace while files change; no `database is locked`, one watcher leader.
+- Agent trial: run a set of navigation tasks on unHussle through the MCP only and count fallbacks to grep/sed/cat.

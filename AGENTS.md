@@ -1,0 +1,110 @@
+# AGENTS.md: Agentic Indexer v2
+
+Guidance for AI agents and people working in this repository. Read this before you change code.
+
+## What this project is
+
+Agentic Indexer builds a symbol-level index of a codebase and serves it over MCP (and the same tools as a CLI). Agents use it to find definitions, usages, call graphs and file outlines without reading whole files.
+
+v2 replaces v1 completely. The full design and the reasons for it are in [docs/plans/base_plan.md](docs/plans/base_plan.md). **The plan is the source of truth.** If code, this file and the plan disagree, follow the plan. If you need to depart from it, update the plan in the same change and say why.
+
+### Status
+
+v2 is being built phase by phase (see *Phases* in the plan). Directories listed below may not exist yet. Before you start a task, check which phase it belongs to, and don't build ahead of the current phase unless asked.
+
+### v1 is a read-only reference
+
+v1 lives at `../agentic_indexer_mcp`.
+
+- Never edit it.
+- Copy only the modules listed in the plan's *Reused from v1* table, and adapt them to v2 paths and interfaces as you copy them.
+- Do not bring over v1's architecture: no adapters, call-site or call-edge resolvers, enhancers, pipeline steps, builtins lists or migrations.
+
+## Design rules
+
+These come from the plan's design principles. Every change must keep them true.
+
+1. **The index is a cache of the working tree.** Every tool handler runs through `ensureFresh(scope)` before it reads the store. No tool answers from a row it has not checked against disk.
+2. **Store only per-file facts.** Rows in `symbols`, `refs` and `imports` describe one file. Cross-file links (which symbol a reference points to) are resolved at query time in `core/resolve.ts` and are never stored. Re-indexing one file must never be able to make another file's rows wrong.
+3. **One atomic replace per file.** Indexing a file deletes and re-inserts all its rows, plus its `files` row, inside a single `BEGIN IMMEDIATE` transaction. Never upsert symbol rows. Never write the file hash separately from its symbols.
+4. **A language is data, not code.** Language support is a query file plus a small `pack.ts`. Never add per-language `if`/`switch` branches to `core/`. If a language needs special behaviour, add an optional hook to the pack interface.
+5. **Fail loudly, degrade visibly.** A missing query, a query that does not compile, or a parse error is recorded in `files.status`/`files.error` and shown in `status` and in the footer of affected answers. Never return an empty result silently. Text search must work for every file.
+6. **Enrichment never blocks.** LSP, generated summaries and embeddings live in `src/addons/`, are off by default, and core indexing never waits for them.
+
+## Layout
+
+```
+index.ts       CLI entry; every tool is also a CLI command
+src/
+  core/        inventory.ts   list files (git ls-files, ignore rules, binary/size filter)
+               freshness.ts   ensureFresh(scope): stat, compare, re-index, reconcile
+               indexFile.ts   parse + extract + atomic replace for one file
+               extract.ts     generic extractor: query captures -> rows
+               resolve.ts     query-time resolution of usages and callees
+               doctor.ts      index correctness checks (the regression gate)
+  languages/   index.ts registry; <lang>/{pack.ts, tags.scm, fixtures/, expected.json}
+               _shared/resolvers/   import resolvers reused from v1
+  store/       schema.ts, IndexStore.ts (file-scoped writes, read queries)
+  tools/       search, outline, read, references, graph, map, status
+  server/      registers tools/* over MCP stdio
+  addons/      lsp/, summaries/, embeddings/ (optional, off by default)
+  watcher/     marks files dirty; one leader per workspace via lock file
+  config/      config loader and types
+  utils/       logger, paths
+tests/         bun tests; language conformance tests live with the packs
+docs/          plan, baselines
+```
+
+## Store
+
+- SQLite through Drizzle (typed queries only). Index tables have **no migrations**: `meta` holds `schema_version` and `extractor_version`, and on a mismatch the index tables are dropped and rebuilt. `tool_usage` is kept across rebuilds.
+- Bump `extractor_version` whenever extraction output changes: a query, a pack hook, or `extract.ts`. Bump `schema_version` whenever a table changes.
+- Set `PRAGMA busy_timeout` on every connection. Writes are idempotent, so several processes writing the same workspace must be harmless.
+- Symbols are addressed by the handle `path#Qualified.name`. Only module-level declarations, type/class members and nested functions are stored; local variables are not.
+
+## Adding or changing a language
+
+1. Make sure the grammar exists in `tree-sitter-wasm` (`node_modules/tree-sitter-wasm/out/<lang>/`).
+2. Create `src/languages/<lang>/pack.ts`: `{ id, extensions, grammar, extends?, resolveImport?, isExported?, docstringStyle? }`.
+3. Write `src/languages/<lang>/tags.scm` using the standard tree-sitter captures (`@definition.*`, `@reference.*`, `@name`, `@doc`) plus `@import.*` and `@export`.
+   - `extends` concatenates the parent's query before yours: `typescript` extends `javascript`, `tsx` extends `typescript`.
+   - Don't rely on upstream `tags.scm` for first-class languages. The TS/TSX ones only cover TS-specific syntax, Python's has no methods or imports, and none has import or export captures.
+4. Add `fixtures/` (small but realistic source files) and a golden `expected.json`.
+5. Register the pack in `src/languages/index.ts` and run `bun run test`. The shared conformance test covers every pack. No other file should need to change.
+
+## Tools
+
+Each tool is implemented once in `src/tools/` and exposed both over MCP (`src/server/`) and as a CLI command (`index.ts`). Keep MCP and CLI handlers thin.
+
+Every response follows these conventions:
+
+- Lines are 1-based. Locations are written `path:line`, with paths relative to the workspace.
+- Truncated output states what was cut, with counts ("showing 20 of 143").
+- A trust footer appears only when something is degraded: pending files, files that failed to parse, or unsupported languages.
+- When a name is ambiguous, return ranked candidates, not an error.
+- The MCP server `instructions` explain when to use each tool. Update them whenever you add a tool or change its behaviour.
+
+## Commands
+
+```bash
+bun install
+bun run lint        # tsc --noEmit
+bun run test        # bun test
+bun run index.ts <command> --cwd <workspace>
+bun run index.ts doctor --cwd ../../ECN/unHussle
+```
+
+`../../ECN/unHussle` is the main real-world test bed (TS/TSX UI, Rust `src-tauri`). Read it but don't modify it.
+
+## Working rules
+
+1. **Bun only.** Use `bun` and `bunx`, never npm, yarn or node. Before you write a helper, check whether Bun's built-ins (`Bun.file`, `Bun.hash`, `Bun.Glob`, `bun:sqlite`, `Bun.spawn`) or an existing dependency already does it.
+2. **No sleeps or polling waits.** Do not use `Bun.sleep` to wait for state. Wait on the actual event, or check state on demand.
+3. **Early returns.** Write `if (!cond) return` and continue, rather than nesting the body under `if (cond)`.
+4. **Don't repeat code.** Look for existing code before writing new code, and refactor shared logic into one place. The lookup should happen in this order - language features, existing code in this repo or dependencies, and only then write new code.
+5. **Paths.** Store and return paths relative to the workspace, using `/` as the separator. Resolve them through the helpers in `src/utils/paths.ts`.
+6. **Configuration and secrets.** Read settings from config or `process.env` (`IDXR_*` variables, documented in `.env.template`). API keys come from the environment only and are never written to the config file.
+7. **Tests with every change.** Add or update tests in the same change. Correctness changes to indexing or resolution must also keep `doctor` at its targets on unHussle (see *Verification* in the plan).
+8. **Before finishing:** run `bun run lint` and `bun run test`, and report any failure with its output.
+9. **Formatting:** Prettier with single quotes, no semicolons and trailing commas (`.prettierrc`). Strict TypeScript (`tsconfig.json`). Keep existing doc comments when you edit code.
+10. **Keep functions small, focussed and pure.** Document what a function does, not how it does it. If a function becomes too complex, break it into smaller helper functions with clear responsibilities.
