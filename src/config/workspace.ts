@@ -1,6 +1,6 @@
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { z } from 'zod'
-import { resolveRoot } from 'src/utils/paths'
+import { expandHome, resolveRoot } from 'src/utils/paths'
 import { ConfigSchema, type Config } from './schema'
 
 /** Everything a command needs to know about the workspace it runs on. Passed explicitly; there is no global state. */
@@ -17,8 +17,14 @@ export class ConfigError extends Error {
   override name = 'ConfigError'
 }
 
-/** Returns the directory (inside the workspace) where v2 keeps its config, index and logs. */
+/**
+ * Returns the directory where v2 keeps its config, index and logs: `<root>/.agentic/indexer`
+ * by default. `IDXR_DATA_DIR` (absolute) moves it out of the workspace, e.g. to index a
+ * repository that must not be written to.
+ */
 export function dataDirFor(root: string): string {
+  const override = process.env.IDXR_DATA_DIR
+  if (override) return resolve(expandHome(override))
   return join(root, process.env.IDXR_AGENTIC_DIR || '.agentic', 'indexer')
 }
 

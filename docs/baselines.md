@@ -28,6 +28,23 @@ Context from the notes:
 - Of 1050 exported symbols, 911 are mentioned in other files. For 210 of those, v1 reports no usage at all.
 - In 102 cases v1 reports a usage in a file that never mentions the name. These come from v1's name matching across unrelated symbols.
 
+## v2 after Phase 2 (2026-12-14, text-only extractor)
+
+`IDXR_DATA_DIR=<scratch> bun run index.ts doctor --cwd ../../ECN/unHussle`. The run used the same commit and inventory as above. A full index took 72 ms, and a no-op re-check about 10 ms.
+
+| Target | v1 | v2 (Phase 2) | Required |
+|---|---|---|---|
+| Ghost files | 20 | 0 | 0 |
+| Workspace files missing from index | 86 | 0 | 0 |
+| Hash mismatches | 2 | 0 | 0 |
+| Symbols at wrong line in fresh files | 18 | 0 | 0 |
+| Re-extract diffs | n/a | 0 | 0 |
+| Source files without symbols | 114 | 395 | 0 |
+| Exported-declaration recall | 87.0% | 0.0% | ≥ 99% |
+| Usage recall | 54.1% | 0.0% | ≥ 97% |
+
+The last three targets need extraction, which Phase 3 adds. Every file is `text_only` (490) or `skipped` (64 binary or oversized).
+
 ### How the numbers are measured
 
 - **Ground truth comes from outside the index.** Declarations are found by the regex oracles in `src/core/doctor/oracles.ts`, not by tree-sitter, so the extractor is never graded against itself.

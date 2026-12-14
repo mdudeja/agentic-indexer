@@ -40,19 +40,28 @@ src/
 ```
 
 ### Store (SQLite, schema-versioned cache)
-- `meta(schema_version, extractor_version)`. On mismatch the index tables are dropped and rebuilt (a full rebuild without LSP takes seconds). Drizzle stays for typed queries; migrations are no longer needed for index tables. `tool_usage` is kept across rebuilds.
+- `meta(schema_version, extractor_version, settings_fingerprint)`. On mismatch the index tables are dropped and rebuilt (a full rebuild without LSP takes seconds). The settings fingerprint covers config that changes what is stored (`max_file_bytes`). Plain `bun:sqlite`, no ORM. Drizzle was dropped after Phase 2: without its migrations it only added a second schema declaration and per-call query building, and a third of the store was raw SQL anyway. Each table is declared once with a small helper (`store/table.ts`) that derives the DDL, the row type, a camelCase select list and the insert statement. There are no migrations. `tool_usage` and `watcher` are kept across rebuilds.
+- Location: `<workspace>/.agentic/indexer/index.db`, or `$IDXR_DATA_DIR/index.db` to keep a workspace untouched. The data directory is always excluded from the inventory and the watcher.
 - `files(path, size, mtime_ms, hash, language, status, error, line_count, indexed_at)` with `status ∈ indexed | text_only | parse_error | skipped`.
 - `symbols(file_path, name, qualified_name, kind, parent, start_line, end_line, name_line, name_col, signature, docstring, exported)`. Only module-level declarations, type/class members and nested functions; local variables are not stored. Symbols are addressed by a readable handle `path#Qualified.name`.
 - `refs(file_path, name, kind, qualifier, line, col, enclosing_symbol)` with `kind ∈ call | new | type | jsx | inherit | env | throw`. Replaces `call_sites`, `call_edges`, `exceptions`, `env_vars`.
 - `imports(file_path, local_name, imported_name, source_module, resolved_path, kind, line)`, one row per binding, including re-exports.
 - `symbols_fts` (FTS5 over split identifiers, signature, docstring, path) for ranked keyword search with no external service.
-- `PRAGMA busy_timeout`, `BEGIN IMMEDIATE` per file. Writes are idempotent, so concurrent processes are harmless.
+- `PRAGMA busy_timeout`, WAL, `BEGIN IMMEDIATE` per file. Writes are idempotent, so concurrent processes are harmless. The switch to WAL ignores `SQLITE_BUSY`, because SQLite does not run the busy handler for journal-mode changes. Without that, processes creating the store at the same moment intermittently failed with `database is locked`, and the concurrent-`index` test caught it.
+- `dirty(path, seq)`: paths the watcher leader saw change. A consumer clears only the `(path, seq)` it processed, so a change during processing is never lost.
+- `watcher(pid, started_at, heartbeat_at, ready)`: the single leader row (see Freshness).
 
 ### Freshness (`core/freshness.ts`)
 - `ensureFresh(scope)` wraps every tool handler. File scope: stat, compare size+mtime, re-hash and re-index if changed. Repo scope: reconcile inventory vs `files` (add, change, delete), skipped when the watcher leader reports clean.
 - Inventory (`core/inventory.ts`, built in Phase 1) from `git ls-files -co --exclude-standard` via `Bun.spawn`, falling back to a directory walk that honours nested `.gitignore` files through the `ignore` package; config `ignore_patterns` (gitignore syntax) applied on top. Symlinks are not followed. Binary (NUL sniff) and oversized files are recorded as `skipped`.
 - Large backlogs (branch switch) are indexed within a time budget; the answer carries a footer naming pending files, which are covered by text search meanwhile.
-- Watcher: one leader per workspace via a lock file with pid and stale detection; it only marks files dirty and pre-warms. All `Bun.sleep` waits go.
+- Size+mtime is trusted only outside a 2 s "racy" window before the last index time (git's rule), so a same-size edit in the same mtime tick is still caught by re-hashing. A new mtime with an unchanged hash only updates the stat.
+- Watcher (`src/watcher/`, chokidar 6): one leader per workspace. Leadership is the `watcher` row in the store, claimed inside `BEGIN IMMEDIATE` when it is vacant, its pid is dead, or its heartbeat is older than 3 intervals (`IDXR_WATCHER_HEARTBEAT_MS`, default 5 s). This replaces the lock file planned originally: taking over a stale lock file needs an unlink plus a create, and two processes can race there, while SQLite's write lock makes the takeover atomic.
+  - The leader only marks changed paths in `dirty` (debounced) and pre-warms with `ensureFresh('repo')`.
+  - It sets `ready` once its initial full reconcile is done. From then on, repo-scope `ensureFresh` in any process processes only dirty marks. A deleted directory expands to its indexed files, and a changed `.gitignore` forces a full reconcile.
+  - Without a live, ready leader every repo-scope call does a full reconcile (about 10 ms on unHussle).
+  - A watcher error (e.g. inotify limit) makes the process resign and stop trying to lead, so it never claims the tree is clean.
+  - Followers retry leadership on every heartbeat tick. There are no sleeps; waiting happens on events and timers only.
 
 ### Languages (`src/languages/<lang>/`)
 - `tags.scm` uses the standard tree-sitter vocabulary (`@definition.*`, `@reference.*`, `@name`, `@doc`) plus `@import.*` / `@export`. If a pack has none, the upstream `tree-sitter-wasm/out/<lang>/tags.scm` is used: 36 languages get baseline definitions and references with no code.
@@ -116,20 +125,27 @@ Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callE
 ## Phases
 
 1. **Scaffold and measure** (done)
-   - Repo setup: dependencies added with `bun add` (`typescript` 5.9 as a runtime dependency, `zod`, `ignore`; `prettier` and `@types/bun` as dev dependencies; tree-sitter, Drizzle, MCP SDK and `sqlite-vec` arrive with the phase that needs them), `tsconfig.json`, `bunfig.toml`, CLI entry (`index.ts`), config (`<agentic dir>/indexer/config.json`, kept apart from v1's files), logger.
+   - Repo setup: dependencies added with `bun add` (`typescript` 5.9 as a runtime dependency, `zod`, `ignore`; `prettier` and `@types/bun` as dev dependencies; tree-sitter, MCP SDK and `sqlite-vec` arrive with the phase that needs them), `tsconfig.json`, `bunfig.toml`, CLI entry (`index.ts`), config (`<agentic dir>/indexer/config.json`, kept apart from v1's files), logger.
    - `core/inventory.ts`, moved here from Phase 2 because doctor needs it.
    - `doctor` in `core/doctor/`, written against the `IndexReader` interface (`types.ts`), with a v1 implementation (`v1Reader.ts`).
      - Checks: ghost files, files missing from the index, hash mismatches, symbols at the wrong line in fresh files, re-extract diffs (v2 only), source files without symbols, exported-declaration recall, usage recall vs word-boundary text search.
      - Ground truth comes from regex oracles (`oracles.ts`) that are independent of tree-sitter, so the extractor is never graded against itself.
      - It is the regression gate for every later phase.
    - v1 baselines on unHussle recorded in `docs/baselines.md`.
-2. **Store and freshness**: `store/`, `core/freshness.ts`, `core/indexFile.ts` (atomic per-file replace, `busy_timeout`, `BEGIN IMMEDIATE`), watcher leader lock, and an `IndexReader` over the v2 store so `doctor` runs without `--v1-db`.
+2. **Store and freshness** (done)
+   - `store/` (schema, FTS helpers, `IndexStore`), `core/indexFile.ts` (atomic per-file replace), `core/freshness.ts`, `core/ignoreRules.ts` (shared gitignore semantics for the walk, the watcher and single-path checks; `git check-ignore` inside git), `watcher/` (leader election, dirty marks).
+   - Extraction sits behind the `Extractor` interface (`core/extractor.ts`). Until Phase 3 the CLI uses `TEXT_ONLY_EXTRACTOR`, so every text file is `text_only`.
+   - CLI: `index`, `watch`, and `doctor` on the v2 store (it refreshes first, as tools will; `--no-refresh` checks the stored state).
+   - Doctor on unHussle: every freshness target is at 0. The symbol targets wait for Phase 3 (see `docs/baselines.md`).
 3. **Language packs and generic extractor**: full packs with golden fixtures and import resolution for **TypeScript, TSX, JavaScript, JSX, Python, Go, Rust**, in that order (TS/TSX/JS first because unHussle's UI layer is where v1 fails most).
    - TS/TSX/JS/JSX and Python reuse the v1 import resolvers.
    - Go: new `resolveImport` hook mapping import paths to package directories via `go.mod` module path; export = capitalised name.
    - Rust: new hook for `use`/`mod` paths within a crate (`Cargo.toml`, `mod.rs`/file modules); export = `pub`. unHussle's `src-tauri` is the test bed.
    - Other upstream-tagged languages run as baseline packs (definitions and references, no import resolution).
 4. **Resolution and tools**: `core/resolve.ts`, the seven tools, CLI parity, response conventions.
+   - Config changes while a watcher leader is live: today dirty-mode freshness never notices an edited `ignore_patterns`, because `config.json` is in the ignored data dir and each process reads config once at startup. The fix has two parts:
+     - Store an `inventory_fingerprint` (`ignore_patterns`) in `meta`. A mismatch forces a full reconcile, not a rebuild.
+     - `serve`/`watch` watch `config.json`, reload it, and reconcile when it changes.
 5. **Add-ons**: LSP on demand, summaries, embeddings; then `analyze`.
 6. **Docs**: keep `AGENTS.md` current with each phase; write `README.md` (install, MCP setup, tools, configuration).
 

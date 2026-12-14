@@ -4,6 +4,8 @@ export async function mapLimit<T, R>(
   limit: number,
   fn: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
+  if (limit <= 0) throw new Error('limit must be greater than 0')
+
   const results = new Array<R>(items.length)
   let next = 0
   const worker = async () => {

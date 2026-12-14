@@ -12,7 +12,11 @@ v2 replaces v1 completely. The full design and the reasons for it are in [docs/p
 
 v2 is being built phase by phase (see *Phases* in the plan). Directories listed below may not exist yet. Before you start a task, check which phase it belongs to, and don't build ahead of the current phase unless asked.
 
-Done: Phase 1 (scaffold, inventory, `doctor`, v1 baselines in [docs/baselines.md](docs/baselines.md)).
+Done:
+- Phase 1: scaffold, inventory, `doctor`, v1 baselines in [docs/baselines.md](docs/baselines.md).
+- Phase 2: store, `indexFile`, `ensureFresh`, watcher leader, `index`/`watch` commands, `doctor` on the v2 store.
+
+Until Phase 3 the CLI indexes with `TEXT_ONLY_EXTRACTOR` (set in `src/cli/openContext.ts`).
 
 ### v1 is a read-only reference
 
@@ -39,32 +43,41 @@ These come from the plan's design principles. Every change must keep them true.
 index.ts       CLI entry; every tool is also a CLI command
 src/
   core/        inventory.ts   list files (git ls-files, ignore rules, binary/size filter)
+               ignoreRules.ts gitignore semantics shared by the walk, watcher and path checks
+               context.ts     IndexContext = { ws, store, extractor, serial }; openIndex()
+               extractor.ts   Extractor interface (implemented by the pack registry)
                freshness.ts   ensureFresh(scope): stat, compare, re-index, reconcile
-               indexFile.ts   parse + extract + atomic replace for one file
+               indexFile.ts   read + classify + extract + atomic replace for one file
                extract.ts     generic extractor: query captures -> rows
                resolve.ts     query-time resolution of usages and callees
                doctor/        index correctness checks (the regression gate):
                               IndexReader interface, regex oracles, checks, v1 reader
   languages/   index.ts registry; <lang>/{pack.ts, tags.scm, fixtures/, expected.json}
                _shared/resolvers/   import resolvers reused from v1
-  store/       schema.ts, IndexStore.ts (file-scoped writes, read queries)
+  store/       table.ts (table helper), schema.ts, fts.ts, IndexStore.ts (file-scoped writes,
+               read queries, dirty marks, watcher leadership)
   tools/       search, outline, read, references, graph, map, status
   server/      registers tools/* over MCP stdio
   addons/      lsp/, summaries/, embeddings/ (optional, off by default)
-  watcher/     marks files dirty; one leader per workspace via lock file
+  watcher/     marks files dirty; one leader per workspace (a row in the store, claimed
+               atomically; pid + heartbeat liveness)
   cli/         CLI command handlers and user-facing errors
   config/      zod schema and loader; `Workspace` = { root, dataDir, config }
   utils/       logger, paths, fs, async helpers
-tests/         bun tests mirroring src/; helpers/tempWorkspace.ts builds throwaway
-               workspaces (optionally git repos). Pack conformance tests live with the packs
+tests/         bun tests mirroring src/. helpers/: tempWorkspace (throwaway workspaces,
+               optionally git repos), tempIndex (+ open store, fake extractor, `age()`
+               to move mtimes out of the racy window), waiting (EventLog: await hook
+               events instead of sleeping). Pack conformance tests live with the packs
 docs/          plan, baselines
 ```
 
 ## Store
 
-- SQLite through Drizzle (typed queries only). Index tables have **no migrations**: `meta` holds `schema_version` and `extractor_version`, and on a mismatch the index tables are dropped and rebuilt. `tool_usage` is kept across rebuilds.
-- Bump `extractor_version` whenever extraction output changes: a query, a pack hook, or `extract.ts`. Bump `schema_version` whenever a table changes.
-- Set `PRAGMA busy_timeout` on every connection. Writes are idempotent, so several processes writing the same workspace must be harmless.
+- Plain `bun:sqlite`, no ORM. Use `db.query(sql)` (compiled once, cached) with `?` parameters; never interpolate values into SQL. Index tables have **no migrations**: `meta` holds `schema_version`, `extractor_version` and `settings_fingerprint`, and on a mismatch the index tables are dropped and rebuilt. `tool_usage` and `watcher` are kept across rebuilds.
+- Each table is declared once in `src/store/schema.ts` with `table()`/`col` from `src/store/table.ts`. That declaration yields the DDL, the row type (`RowOf`), the camelCase `selectList` and `insertSql`, so read with `SELECT ${t.selectList}` and `fromDb`, and write with `insertSql` and `toParams`. `tests/store/IndexStore.test.ts` round-trips a row through every table.
+- Bump the extractor's `version` whenever extraction output changes: a query, a pack hook, or `extract.ts`. Bump `SCHEMA_VERSION` whenever a table changes. Add to `settingsFingerprint` any config field that changes what gets stored.
+- All writes go through `IndexStore` methods that run in `BEGIN IMMEDIATE`. The connection sets `busy_timeout` and WAL. Writes are idempotent, so several processes writing the same workspace must be harmless.
+- Code that reads the index goes through `ensureFresh` first. A repo-scope pass trusts dirty marks only while a ready watcher leader is alive (`isWatcherLive`); otherwise it does a full reconcile.
 - Symbols are addressed by the handle `path#Qualified.name`. Only module-level declarations, type/class members and nested functions are stored; local variables are not.
 
 ## Adding or changing a language
@@ -96,13 +109,17 @@ bun install
 bun run lint        # tsc --noEmit
 bun run test        # bun test
 bun run format      # prettier --write .
-bun run index.ts <command> --cwd <workspace>
-bun run index.ts doctor --cwd ../../ECN/unHussle
+bun run index.ts index --cwd <workspace>      # bring the index up to date
+bun run index.ts watch --cwd <workspace>      # run the watcher (leader or follower)
+bun run index.ts doctor --cwd <workspace>     # refresh, then check the v2 index
+
+# unHussle must not be written to: keep the v2 index outside it.
+IDXR_DATA_DIR=/tmp/unhussle-v2 bun run index.ts doctor --cwd ../../ECN/unHussle
 # v1 baseline (read-only):
 bun run index.ts doctor --cwd ../../ECN/unHussle --v1-db ../../ECN/unHussle/.agentic/index/symbols.db
 ```
 
-v2 keeps its files in `<workspace>/.agentic/indexer/` (`config.json`, later the index and logs), apart from v1's files in `.agentic/`.
+v2 keeps its files (`config.json`, `index.db`, `logs/`) in `<workspace>/.agentic/indexer/`, apart from v1's files in `.agentic/`. `IDXR_DATA_DIR` moves them anywhere else. Environment variables are documented in `.env.template`.
 
 ### Doctor
 
@@ -115,7 +132,7 @@ v2 keeps its files in `<workspace>/.agentic/indexer/` (`config.json`, later the 
 ## Working rules
 
 1. **Bun only.** Use `bun` and `bunx`, never npm, yarn or node. Add dependencies with `bun add` / `bun add -d`, never by editing `package.json` by hand. Keep `typescript` on 5.x: the v1 import resolvers need its JS API, which TypeScript 7 removed. Before you write a helper, check whether Bun's built-ins (`Bun.file`, `Bun.hash`, `Bun.Glob`, `bun:sqlite`, `Bun.spawn`) or an existing dependency already does it.
-2. **No sleeps or polling waits.** Do not use `Bun.sleep` to wait for state. Wait on the actual event, or check state on demand.
+2. **No sleeps or polling waits.** Do not use `Bun.sleep` to wait for state. Wait on the actual event, or check state on demand. In tests, await hook events with `EventLog.waitFor` (tests/helpers/waiting.ts).
 3. **Early returns.** Write `if (!cond) return` and continue, rather than nesting the body under `if (cond)`.
 4. **Don't repeat code.** Look for existing code before writing new code, and refactor shared logic into one place. The lookup should happen in this order - language features, existing code in this repo or dependencies, and only then write new code.
 5. **Paths.** Store and return paths relative to the workspace, using `/` as the separator. Resolve them through the helpers in `src/utils/paths.ts`.
