@@ -29,7 +29,7 @@ Decisions taken with the user: **replace the core**, **redesign the tool surface
 
 ```
 src/
-  core/        inventory.ts  freshness.ts  indexFile.ts  extract.ts  resolve.ts  doctor.ts
+  core/        inventory.ts  freshness.ts  indexFile.ts  extract.ts  resolve.ts  doctor/
   languages/   index.ts (registry)  <lang>/{pack.ts, tags.scm, fixtures/, expected.json}
                _shared/resolvers/   (import resolvers reused from v1)
   store/       schema.ts  IndexStore.ts (file-scoped writes, read queries)
@@ -50,7 +50,7 @@ src/
 
 ### Freshness (`core/freshness.ts`)
 - `ensureFresh(scope)` wraps every tool handler. File scope: stat, compare size+mtime, re-hash and re-index if changed. Repo scope: reconcile inventory vs `files` (add, change, delete), skipped when the watcher leader reports clean.
-- Inventory from `git ls-files -co --exclude-standard` via the existing `simple-git` dependency, falling back to `FileManager.isPathIgnored`; config `ignore_patterns` applied on top. Binary (NUL sniff) and oversized files are skipped.
+- Inventory (`core/inventory.ts`, built in Phase 1) from `git ls-files -co --exclude-standard` via `Bun.spawn`, falling back to a directory walk that honours nested `.gitignore` files through the `ignore` package; config `ignore_patterns` (gitignore syntax) applied on top. Symlinks are not followed. Binary (NUL sniff) and oversized files are recorded as `skipped`.
 - Large backlogs (branch switch) are indexed within a time budget; the answer carries a footer naming pending files, which are covered by text search meanwhile.
 - Watcher: one leader per workspace via a lock file with pid and stale detection; it only marks files dirty and pre-warms. All `Bun.sleep` waits go.
 
@@ -63,7 +63,7 @@ src/
   - So every first-class pack ships its own `tags.scm`, and upstream files serve only as baseline packs for other languages.
 - `pack.ts`: `{ id, extensions, grammar, extends?, resolveImport?, isExported?, docstringStyle? }`. `extends` **concatenates query sources** (parent first) and inherits unset hooks: `typescript` extends `javascript`; `tsx` extends `typescript` and adds JSX references; `jsx` is `javascript` with JSX references (the JavaScript grammar parses JSX). Every query is compiled at startup against its grammar; a pattern that fails to compile is an error, not a silent empty result.
 - `core/extract.ts`: one generic extractor (query captures → rows, parent and enclosing symbol by node containment).
-- Reused as `resolveImport` hooks: `TypescriptImportResolver`, `BunImportResolver`, `PythonImportResolver` (with `helpers/python_find_spec.py`), `ChainedImportResolver`, copied from v1 `src/indexer/resolvers/importResolvers/` into `src/languages/_shared/resolvers/`. `TypescriptImportResolver` imports `typescript`, so `typescript` is a runtime dependency in v2 (a devDependency in v1).
+- Reused as `resolveImport` hooks: `TypescriptImportResolver`, `BunImportResolver`, `PythonImportResolver` (with `helpers/python_find_spec.py`), `ChainedImportResolver`, copied from v1 `src/indexer/resolvers/importResolvers/` into `src/languages/_shared/resolvers/`. `TypescriptImportResolver` imports `typescript`, so `typescript` is a runtime dependency in v2 (a devDependency in v1). It is pinned to 5.9.x: TypeScript 7 is the native compiler and has no `resolveModuleName`/`sys` JS API.
 - Conformance test: every pack ships fixtures and a golden `expected.json`; one shared test iterates all packs. Adding a language = add a folder, run `bun test`.
 
 ### Query-time resolution (`core/resolve.ts`)
@@ -99,28 +99,31 @@ Conventions: 1-based lines, `path:line` everywhere, truncation with counts, a tr
 - **Embeddings**: background job keyed by content hash, stored in the index; `OllamaEmbeddingGenerator` is reused.
 
 ### Reused from v1
-Copied (and adapted to v2 paths and interfaces) from `../nvim_plugins/agentic_indexer_mcp`; nothing else is copied:
+Copied (and adapted to v2 paths and interfaces) from `../agentic_indexer_mcp`; nothing else is copied:
 
 | v1 source | v2 destination |
 |---|---|
 | `src/indexer/resolvers/importResolvers/*` (+ `helpers/python_find_spec.py`) | `src/languages/_shared/resolvers/` |
-| `src/indexer/FileManager.ts` (`isPathIgnored` only), `src/utils/pathGlobs.ts` | `src/core/inventory.ts` fallback |
-| `src/config/` loader and types (trimmed) | `src/config/` |
-| `src/utils/logger`, `FileLogger` | `src/utils/` |
+| `src/config/` loader and types (trimmed, validated with zod) | `src/config/` |
+| `src/utils/logger`, `FileLogger` (without global state) | `src/utils/` |
 | `src/utils/LspClient.ts` | `src/addons/lsp/` |
 | `src/indexer/docstrings/providers/*`, `formatComment.ts`, insertion logic from `steps/s3_docstring_generator.ts` | `src/addons/summaries/` |
 | `src/indexer/embedders/OllamaEmbeddingGenerator` | `src/addons/embeddings/` |
 | `tsconfig.json`, `bunfig.toml`, `.prettierrc`, `.env.template` (`IDXR_*` vars) | repo root |
 
-Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callEdgeBuiltins`, pipeline `steps/`, the v1 repositories and tools, `drizzle_migrations/`.
+Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callEdgeBuiltins`, pipeline `steps/`, the v1 repositories and tools, `drizzle_migrations/`, `AppStateManager` (v2 passes a `Workspace` explicitly). `FileManager.isPathIgnored` and `pathGlobs.ts` are replaced by the `ignore` package: v1 matched the first rule and depended on whether a path existed, while gitignore semantics require the last matching rule to win.
 
 ## Phases
 
-1. **Scaffold and measure**
-   - Repo setup: `package.json` (trimmed dependencies; `typescript` as a runtime dependency; `sqlite-vec` deferred to the embeddings add-on), `tsconfig.json`, `bunfig.toml`, CLI entry, config, logger.
-   - `doctor` in `core/doctor.ts`, written against a small read interface so it can run against both the v1 index (once, to record baselines) and the v2 store. Checks: ghost files, hash mismatches, re-extract-and-diff, definition recall, usage recall vs word-boundary text search, supported-language files with no symbols. It is the regression gate for every later phase.
-   - Record v1 baselines on unHussle in `docs/baselines.md`.
-2. **Store and freshness**: `store/`, `core/inventory.ts` (git listing, binary and size filter), `core/freshness.ts`, `core/indexFile.ts` (atomic per-file replace, `busy_timeout`, `BEGIN IMMEDIATE`), watcher leader lock.
+1. **Scaffold and measure** (done)
+   - Repo setup: dependencies added with `bun add` (`typescript` 5.9 as a runtime dependency, `zod`, `ignore`; `prettier` and `@types/bun` as dev dependencies; tree-sitter, Drizzle, MCP SDK and `sqlite-vec` arrive with the phase that needs them), `tsconfig.json`, `bunfig.toml`, CLI entry (`index.ts`), config (`<agentic dir>/indexer/config.json`, kept apart from v1's files), logger.
+   - `core/inventory.ts`, moved here from Phase 2 because doctor needs it.
+   - `doctor` in `core/doctor/`, written against the `IndexReader` interface (`types.ts`), with a v1 implementation (`v1Reader.ts`).
+     - Checks: ghost files, files missing from the index, hash mismatches, symbols at the wrong line in fresh files, re-extract diffs (v2 only), source files without symbols, exported-declaration recall, usage recall vs word-boundary text search.
+     - Ground truth comes from regex oracles (`oracles.ts`) that are independent of tree-sitter, so the extractor is never graded against itself.
+     - It is the regression gate for every later phase.
+   - v1 baselines on unHussle recorded in `docs/baselines.md`.
+2. **Store and freshness**: `store/`, `core/freshness.ts`, `core/indexFile.ts` (atomic per-file replace, `busy_timeout`, `BEGIN IMMEDIATE`), watcher leader lock, and an `IndexReader` over the v2 store so `doctor` runs without `--v1-db`.
 3. **Language packs and generic extractor**: full packs with golden fixtures and import resolution for **TypeScript, TSX, JavaScript, JSX, Python, Go, Rust**, in that order (TS/TSX/JS first because unHussle's UI layer is where v1 fails most).
    - TS/TSX/JS/JSX and Python reuse the v1 import resolvers.
    - Go: new `resolveImport` hook mapping import paths to package directories via `go.mod` module path; export = capitalised name.
@@ -133,11 +136,11 @@ Not carried over: adapters, call-site and call-edge resolvers, enhancers, `callE
 ## Verification
 
 - `bun run lint` and `bun run test` after each phase; new tests for store, freshness, extractor, resolution, each tool, and the pack conformance suite.
-- `agentic-indexer doctor --cwd ../../ECN/unHussle` targets (the "today" figures are v1 numbers, re-measured in Phase 1):
-  - 0 ghost files, 0 hash mismatches, 0 re-extract diffs
-  - 0 supported-language files without symbols unless genuinely empty (today: 116)
-  - exported-declaration recall ≥ 99% (today 87%)
-  - usage recall ≥ 97% vs word-boundary search, remainder labelled as text mentions (today 68%)
+- `agentic-indexer doctor --cwd ../../ECN/unHussle` targets ("today" = v1 baseline from `docs/baselines.md`):
+  - 0 ghost files (today 20), 0 files missing from the index (today 86), 0 hash mismatches (today 2), 0 symbols at the wrong line (today 18), 0 re-extract diffs
+  - 0 source files without symbols where the oracle finds declarations (today 114)
+  - exported-declaration recall ≥ 99% (today 87.0%)
+  - usage recall ≥ 97% vs word-boundary search over (symbol, file) pairs, remainder labelled as text mentions (today 54.1%)
 - Freshness: edit, add, delete and rename files with no server running, then query; switch git branches; each answer must match disk on the first call.
 - Concurrency: three `serve` processes on one workspace while files change; no `database is locked`, one watcher leader.
 - Agent trial: run a set of navigation tasks on unHussle through the MCP only and count fallbacks to grep/sed/cat.

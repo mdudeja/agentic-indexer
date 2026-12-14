@@ -12,6 +12,8 @@ v2 replaces v1 completely. The full design and the reasons for it are in [docs/p
 
 v2 is being built phase by phase (see *Phases* in the plan). Directories listed below may not exist yet. Before you start a task, check which phase it belongs to, and don't build ahead of the current phase unless asked.
 
+Done: Phase 1 (scaffold, inventory, `doctor`, v1 baselines in [docs/baselines.md](docs/baselines.md)).
+
 ### v1 is a read-only reference
 
 v1 lives at `../agentic_indexer_mcp`.
@@ -41,7 +43,8 @@ src/
                indexFile.ts   parse + extract + atomic replace for one file
                extract.ts     generic extractor: query captures -> rows
                resolve.ts     query-time resolution of usages and callees
-               doctor.ts      index correctness checks (the regression gate)
+               doctor/        index correctness checks (the regression gate):
+                              IndexReader interface, regex oracles, checks, v1 reader
   languages/   index.ts registry; <lang>/{pack.ts, tags.scm, fixtures/, expected.json}
                _shared/resolvers/   import resolvers reused from v1
   store/       schema.ts, IndexStore.ts (file-scoped writes, read queries)
@@ -49,9 +52,11 @@ src/
   server/      registers tools/* over MCP stdio
   addons/      lsp/, summaries/, embeddings/ (optional, off by default)
   watcher/     marks files dirty; one leader per workspace via lock file
-  config/      config loader and types
-  utils/       logger, paths
-tests/         bun tests; language conformance tests live with the packs
+  cli/         CLI command handlers and user-facing errors
+  config/      zod schema and loader; `Workspace` = { root, dataDir, config }
+  utils/       logger, paths, fs, async helpers
+tests/         bun tests mirroring src/; helpers/tempWorkspace.ts builds throwaway
+               workspaces (optionally git repos). Pack conformance tests live with the packs
 docs/          plan, baselines
 ```
 
@@ -90,15 +95,26 @@ Every response follows these conventions:
 bun install
 bun run lint        # tsc --noEmit
 bun run test        # bun test
+bun run format      # prettier --write .
 bun run index.ts <command> --cwd <workspace>
 bun run index.ts doctor --cwd ../../ECN/unHussle
+# v1 baseline (read-only):
+bun run index.ts doctor --cwd ../../ECN/unHussle --v1-db ../../ECN/unHussle/.agentic/index/symbols.db
 ```
+
+v2 keeps its files in `<workspace>/.agentic/indexer/` (`config.json`, later the index and logs), apart from v1's files in `.agentic/`.
+
+### Doctor
+
+- `doctor` exits 1 when any target fails, and prints examples for each failing target.
+- Its ground truth comes from regex oracles in `src/core/doctor/oracles.ts`, deliberately independent of tree-sitter and the packs. This is the one place where per-language code outside `src/languages/` is allowed. When you add a first-class language, add an oracle too.
+- Never tune an oracle to make the index look better. Change one only when it misreads real source, and add a test case when you do.
 
 `../../ECN/unHussle` is the main real-world test bed (TS/TSX UI, Rust `src-tauri`). Read it but don't modify it.
 
 ## Working rules
 
-1. **Bun only.** Use `bun` and `bunx`, never npm, yarn or node. Before you write a helper, check whether Bun's built-ins (`Bun.file`, `Bun.hash`, `Bun.Glob`, `bun:sqlite`, `Bun.spawn`) or an existing dependency already does it.
+1. **Bun only.** Use `bun` and `bunx`, never npm, yarn or node. Add dependencies with `bun add` / `bun add -d`, never by editing `package.json` by hand. Keep `typescript` on 5.x: the v1 import resolvers need its JS API, which TypeScript 7 removed. Before you write a helper, check whether Bun's built-ins (`Bun.file`, `Bun.hash`, `Bun.Glob`, `bun:sqlite`, `Bun.spawn`) or an existing dependency already does it.
 2. **No sleeps or polling waits.** Do not use `Bun.sleep` to wait for state. Wait on the actual event, or check state on demand.
 3. **Early returns.** Write `if (!cond) return` and continue, rather than nesting the body under `if (cond)`.
 4. **Don't repeat code.** Look for existing code before writing new code, and refactor shared logic into one place. The lookup should happen in this order - language features, existing code in this repo or dependencies, and only then write new code.
