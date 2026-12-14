@@ -52,7 +52,7 @@ Imported by 2 files: index.ts, tests/config/userEnv.test.ts
 ## Install
 
 ```bash
-git clone https://github.com/<owner>/agentic-indexer.git
+git clone https://github.com/mdudeja/agentic-indexer.git
 cd agentic-indexer
 bun install
 bun link
