@@ -5,7 +5,13 @@ import type { SymbolRow } from 'src/store/schema'
 import { handWrittenFirst } from 'src/core/pathClasses'
 import type { LspLocation } from 'src/addons/lsp/LspManager'
 import { groupBy, loc, moreLine, SourceLines } from './format'
-import { defineTool, describe, isGenerated, type ToolContext } from './tool'
+import {
+  defaultPrecise,
+  defineTool,
+  describe,
+  isGenerated,
+  type ToolContext,
+} from './tool'
 
 const input = {
   target: z.string().min(1).describe('Symbol handle (`path#Name`) or name'),
@@ -24,7 +30,7 @@ const input = {
     ),
   precise: z
     .boolean()
-    .default(false)
+    .optional()
     .describe(
       'Also ask the language server (addons.lsp) and compare: usages it confirms, ones only it finds, and linked ones it does not report. Slower on first use while the server loads the project',
     ),
@@ -68,6 +74,10 @@ export const referencesTool = defineTool({
       return {
         text: `No symbol matches ${JSON.stringify(args.target)}. Try search with mode "symbol".`,
       }
+
+    args.precise =
+      args.precise === undefined ? defaultPrecise(tc.ctx.ws) : args.precise
+
     const source = new SourceLines(tc.ctx.ws.root)
     const lines = [`Definition: ${describe(tc, found.symbol)}`]
     if (found.others.length)

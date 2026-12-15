@@ -1,7 +1,13 @@
 import { z } from 'zod'
 import { handleOf } from 'src/core/resolve'
 import { SourceLines } from './format'
-import { defineTool, describe, type ToolContext, type ToolOutput } from './tool'
+import {
+  defineTool,
+  describe,
+  type ToolContext,
+  type ToolOutput,
+  defaultPrecise,
+} from './tool'
 
 const input = {
   target: z
@@ -26,7 +32,7 @@ const input = {
     .describe('Maximum lines returned'),
   precise: z
     .boolean()
-    .default(false)
+    .optional()
     .describe(
       "Symbol reads only: add the language server's type information for the symbol (addons.lsp)",
     ),
@@ -72,7 +78,11 @@ export const readTool = defineTool({
   },
   run: async (tc, args) => {
     const target = parseReadTarget(args.target)
-    if (target.kind === 'symbol') return readSymbol(tc, args, target.query)
+    if (target.kind === 'symbol') {
+      args.precise =
+        args.precise === undefined ? defaultPrecise(tc.ctx.ws) : args.precise
+      return readSymbol(tc, args, target.query)
+    }
     if (target.kind === 'file' && looksLikeQualifiedName(tc, target.path))
       return readSymbol(tc, args, target.path)
     const source = new SourceLines(tc.ctx.ws.root)

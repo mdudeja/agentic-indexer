@@ -6,6 +6,7 @@ import { Resolver } from 'src/core/resolve'
 import { isGeneratedPath } from 'src/core/pathClasses'
 import type { SymbolRow } from 'src/store/schema'
 import { degradedNotes, describeSymbol, pendingNote } from './format'
+import type { Workspace } from 'src/config/workspace'
 
 /** What every tool gets: the open index, a resolver bound to it, and the optional add-ons. */
 export type ToolContext = {
@@ -137,4 +138,9 @@ export function invalidateIfStructureChanged(
     report.removed.length > 0 ||
     report.indexed.some((path) => RESOLUTION_CONFIGS.test(path))
   if (structural) tc.resolver.invalidate()
+}
+
+/** Returns the default value for the `precise` flag based on the workspace configuration. */
+export function defaultPrecise(ws: Workspace): boolean {
+  return ws.config.addons.lsp.enabled
 }
