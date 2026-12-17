@@ -41,7 +41,8 @@ Symbols are addressed by **handles**: `path#Name`, or `path#Class.method` for a 
 
 1. `changes`: the changed files in a reading order, each before the files that use it. It lists the changed declarations per file, the changed tests with the file they test, and the tests to run.
 2. `changes main` reviews everything since a branch, and `changes <sha>` since any commit.
-3. `changes --format mermaid` draws the same graph for a PR description.
+3. `changes --format mermaid` draws the same graph for a PR description, and `changes --format dot` draws it with Graphviz when there are many files.
+4. `changes --format json` outputs the changes in JSON format for editors to consume programmatically.
 
 ### 6. An answer looks wrong or incomplete
 

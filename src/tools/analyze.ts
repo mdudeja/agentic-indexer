@@ -1,4 +1,3 @@
-import { posix } from 'node:path'
 import { z } from 'zod'
 import { handleOf } from 'src/core/resolve'
 import {
@@ -7,6 +6,7 @@ import {
   isTestPath,
 } from 'src/core/pathClasses'
 import type { SymbolRow } from 'src/store/schema'
+import { directoryGroup, fileDependencies } from 'src/core/dependencies'
 import { gitChurn } from 'src/core/git'
 import { searchText, type TextHit } from 'src/core/textSearch'
 import { loc, moreLine } from './format'
@@ -207,28 +207,9 @@ function inScope(tc: ToolContext, filter?: string): string[] {
 // Coupling
 // ---------------------------------------------------------------------------------------------
 
-type Target = { path: string; directory: boolean }
-
-/** Internal dependency edges (importing file → imported file or package directory), resolved now. */
-function dependencyEdges(tc: ToolContext): Map<string, Map<string, Target>> {
-  const edges = new Map<string, Map<string, Target>>()
-  for (const row of tc.ctx.store.importSources()) {
-    const resolved = tc.resolver.resolveImport(row.filePath, row.sourceModule)
-    if (resolved.kind !== 'file' && resolved.kind !== 'directory') continue
-    if (resolved.path === row.filePath) continue
-    const targets = edges.get(row.filePath) ?? new Map<string, Target>()
-    targets.set(resolved.path, {
-      path: resolved.path,
-      directory: resolved.kind === 'directory',
-    })
-    edges.set(row.filePath, targets)
-  }
-  return edges
-}
-
 async function coupling(tc: ToolContext, args: Input): Promise<ToolOutput> {
   const scope = new Set(inScope(tc, args.path))
-  const edges = dependencyEdges(tc)
+  const edges = fileDependencies(tc.ctx, tc.resolver)
   const fanIn = new Map<string, number>()
   const fanOut: [string, number][] = []
   const dirEdges = new Map<string, number>()
@@ -237,8 +218,8 @@ async function coupling(tc: ToolContext, args: Input): Promise<ToolOutput> {
     fanOut.push([from, targets.size])
     for (const to of targets.values()) {
       fanIn.set(to.path, (fanIn.get(to.path) ?? 0) + 1)
-      const a = group(from, args.depth, false)
-      const b = group(to.path, args.depth, to.directory)
+      const a = directoryGroup(from, args.depth, false)
+      const b = directoryGroup(to.path, args.depth, to.directory)
       if (a !== b)
         dirEdges.set(`${a}\0${b}`, (dirEdges.get(`${a}\0${b}`) ?? 0) + 1)
     }
@@ -279,13 +260,6 @@ async function coupling(tc: ToolContext, args: Input): Promise<ToolOutput> {
     ...cycles.slice(0, args.limit),
   )
   return { text: lines.join('\n') }
-}
-
-/** The first `depth` directory segments of a path (a package directory is its own group). */
-function group(path: string, depth: number, isDirectory: boolean): string {
-  const dir = isDirectory ? path : posix.dirname(path)
-  if (dir === '.') return '.'
-  return dir.split('/').slice(0, depth).join('/')
 }
 
 // ---------------------------------------------------------------------------------------------

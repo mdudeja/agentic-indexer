@@ -8,6 +8,15 @@ import type {
 import type { SymbolChange } from 'src/core/changes/symbolDiff'
 import type { ChangeStatus } from 'src/core/git'
 import { handleOf } from 'src/core/resolve'
+import { renderDot } from './diagram/dot'
+import { renderMermaid } from './diagram/mermaid'
+import {
+  capDiagram,
+  type Diagram,
+  type DiagramEdge,
+  type DiagramNode,
+  type DiagramStyle,
+} from './diagram/model'
 import { moreLine, take } from './format'
 
 /** Everything the `changes` renderers need: one analysis, shown three ways. */
@@ -152,112 +161,105 @@ function filesByPath(graph: ChangeGraph): Map<string, FileChange> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Mermaid
+// Diagram (mermaid, dot)
 // ---------------------------------------------------------------------------------------------
 
-const SUBGRAPH_THRESHOLD = 12
-const MERMAID_MARKS = 3
+const DIAGRAM_MARKS = 3
 
-const CLASS_DEFS = [
-  'classDef added fill:#dafbe1,stroke:#1a7f37,color:#1f2328',
-  'classDef modified fill:#ddf4ff,stroke:#0969da,color:#1f2328',
-  'classDef deleted fill:#ffebe9,stroke:#cf222e,color:#1f2328,stroke-dasharray:4 3',
-  'classDef renamed fill:#fff8c5,stroke:#9a6700,color:#1f2328',
-  'classDef generated fill:#f6f8fa,stroke:#8c959f,color:#57606a',
-]
-
-type DiagramNode = { id: string; file: FileChange; number: number | null }
+const STYLES: Record<string, DiagramStyle> = {
+  added: { fill: '#dafbe1', stroke: '#1a7f37', color: '#1f2328' },
+  modified: { fill: '#ddf4ff', stroke: '#0969da', color: '#1f2328' },
+  deleted: {
+    fill: '#ffebe9',
+    stroke: '#cf222e',
+    color: '#1f2328',
+    dashed: true,
+  },
+  renamed: { fill: '#fff8c5', stroke: '#9a6700', color: '#1f2328' },
+  generated: { fill: '#f6f8fa', stroke: '#8c959f', color: '#57606a' },
+}
 
 /**
- * A `flowchart LR` of the changed files: numbered as in the reading order, `==>` where a file
- * uses changed declarations of another, `-->` for an import only, `-.->` from a test to the
- * file it tests. Grouped by top-level directory when large; at most `limit` nodes.
+ * The changed files as a diagram: numbered as in the reading order, a strong edge where a
+ * file uses changed declarations of another, a weak one for an import only, a dotted one
+ * from a test to the file it tests. Grouped by top-level directory when large; at most
+ * `limit` nodes.
  */
-export function renderMermaid(report: ChangeReport, limit: number): string {
+export function renderChangesDiagram(
+  report: ChangeReport,
+  format: 'mermaid' | 'dot',
+  limit: number,
+): string {
+  const { diagram, notShown } = capDiagram(
+    changesDiagram(report),
+    limit,
+    'files',
+    MORE_HINT,
+  )
+  const text = format === 'dot' ? renderDot(diagram) : renderMermaid(diagram)
+  if (!notShown) return text
+  return format === 'dot' ? `${text}\n// ${notShown}` : `${text}\n${notShown}`
+}
+
+export function changesDiagram(report: ChangeReport): Diagram {
   const { order, graph } = report
   const byPath = filesByPath(graph)
   const numbered = new Map<string, number>()
   for (const step of order.steps)
     for (const f of step.files) numbered.set(f, step.order)
-  const testOf = order.testOf
   const sequence = [
     ...order.steps.flatMap((s) => [...s.files, ...s.tests]),
     ...order.other,
     ...order.removed,
   ]
-  const { shown, omitted } = take(sequence, limit)
-  const nodes: DiagramNode[] = shown.map((path, i) => ({
-    id: `n${i + 1}`,
-    file: byPath.get(path)!,
-    number: numbered.get(path) ?? null,
+  const nodes = sequence.map((path) =>
+    fileNode(byPath.get(path)!, numbered.get(path) ?? null),
+  )
+  const testEdges: DiagramEdge[] = [...order.testOf].map(([test, host]) => ({
+    from: test,
+    to: host,
+    weight: 'dotted',
+    label: 'tests',
   }))
-  const idOf = new Map(nodes.map((n) => [n.file.path, n.id]))
-
-  const lines = ['```mermaid', 'flowchart LR']
-  lines.push(...nodeLines(nodes))
-  for (const [test, host] of testOf) {
-    const from = idOf.get(test)
-    const to = idOf.get(host)
-    if (from && to) lines.push(`  ${from} -.->|tests| ${to}`)
+  const links = graph.edges
+    .filter((e) => !order.testOf.has(e.from))
+    .map(linkEdge)
+  return {
+    name: 'changes',
+    direction: 'LR',
+    nodes,
+    edges: [...testEdges, ...links],
+    styles: STYLES,
   }
-  for (const edge of graph.edges) {
-    const from = idOf.get(edge.from)
-    const to = idOf.get(edge.to)
-    if (!from || !to || testOf.has(edge.from)) continue
-    lines.push(`  ${from} ${edgeArrow(edge)} ${to}`)
-  }
-  lines.push(...CLASS_DEFS.map((c) => `  ${c}`))
-  const generated = nodes.filter((n) => n.file.generated).map((n) => n.id)
-  if (generated.length) lines.push(`  class ${generated.join(',')} generated`)
-  lines.push('```')
-  if (omitted)
-    lines.push(
-      `Not shown: ${omitted} files (${sequence.slice(limit, limit + 5).join(', ')}${omitted > 5 ? ', …' : ''}); raise "limit" or narrow "path".`,
-    )
-  return lines.join('\n')
 }
 
-function nodeLines(nodes: DiagramNode[]): string[] {
-  const line = (n: DiagramNode, indent: string) =>
-    `${indent}${n.id}["${nodeLabel(n)}"]:::${n.file.status}`
-  if (nodes.length <= SUBGRAPH_THRESHOLD) return nodes.map((n) => line(n, '  '))
-  const byDir = new Map<string, DiagramNode[]>()
-  for (const n of nodes) {
-    const dir = n.file.path.includes('/') ? n.file.path.split('/')[0]! : '.'
-    byDir.set(dir, [...(byDir.get(dir) ?? []), n])
-  }
-  return [...byDir.entries()].flatMap(([dir, members], i) => [
-    `  subgraph g${i + 1}["${escapeMermaid(dir === '.' ? '(root)' : `${dir}/`)}"]`,
-    ...members.map((n) => line(n, '    ')),
-    '  end',
-  ])
-}
-
-function nodeLabel(node: DiagramNode): string {
-  const prefix = node.number === null ? '' : `${node.number} · `
-  const { shown, omitted } = take(node.file.symbols, MERMAID_MARKS)
+function fileNode(file: FileChange, number: number | null): DiagramNode {
+  const { shown, omitted } = take(file.symbols, DIAGRAM_MARKS)
   const marks = [
     ...shown.map((s) => `${CHANGE_MARK[s.change]}${s.qualifiedName}`),
     ...(omitted ? [`+${omitted} more`] : []),
   ].join(' ')
-  const text = escapeMermaid(`${prefix}${node.file.path}`)
-  return marks ? `${text}<br/>${escapeMermaid(marks)}` : text
+  const dir = file.path.includes('/') ? file.path.split('/')[0]! : '.'
+  return {
+    key: file.path,
+    label: `${number === null ? '' : `${number} · `}${file.path}`,
+    detail: marks ? [marks] : [],
+    classes: [file.status, ...(file.generated ? ['generated'] : [])],
+    group: dir === '.' ? '(root)' : `${dir}/`,
+  }
 }
 
-function edgeArrow(edge: ChangeEdge): string {
-  if (edge.kind === 'import') return '-->'
+function linkEdge(edge: ChangeEdge): DiagramEdge {
+  if (edge.kind === 'import')
+    return { from: edge.from, to: edge.to, weight: 'weak' }
   const [first] = edge.symbols
   const more = edge.symbols.length > 1 ? ` +${edge.symbols.length - 1}` : ''
-  return `==>|"${escapeMermaid(`${first}${more}`)}"|`
-}
-
-/** Escapes text for a quoted Mermaid label (entity codes for `#`, quotes and angle brackets). */
-export function escapeMermaid(text: string): string {
-  return text
-    .replace(/#/g, '#35;')
-    .replace(/"/g, '#quot;')
-    .replace(/</g, '#lt;')
-    .replace(/>/g, '#gt;')
+  return {
+    from: edge.from,
+    to: edge.to,
+    weight: 'strong',
+    label: `${first}${more}`,
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

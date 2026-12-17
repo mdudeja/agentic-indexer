@@ -36,6 +36,7 @@ src/
                resolve.ts     query-time resolution: symbols, imports, usages, call graph
                pathClasses.ts generated / test / entry-point paths from config globs
                textSearch.ts  live text/regex search on disk (ripgrep or in-process)
+               dependencies.ts resolved file → file/package imports; directory grouping
                changes/       for the `changes` tool: fileChanges (old blob → in-memory extract →
                               symbolDiff), changeGraph (edges between changed files, tests to run),
                               readingOrder (pure: Tarjan, topological order, test attachment)
@@ -50,7 +51,9 @@ src/
                read queries, dirty marks, watcher leadership)
   tools/       tool.ts (ToolDefinition, runTool: freshness, footer, usage), format.ts,
                search, outline, read, references, graph, map, analyze, changes (+ changesFormat:
-               order, mermaid, json), status; index.ts lists TOOLS
+               order, diagram, json), status; index.ts lists TOOLS
+               diagram/     Diagram model (nodes in priority order, edges, styles) + capDiagram,
+                            renderers: mermaid.ts (fenced flowchart), dot.ts (plain Graphviz)
   server/      createMcpServer: registers TOOLS over MCP. instructions.ts: SERVER_INSTRUCTIONS and
                AGENT_INSTRUCTIONS (the `instructions` snippet), both built from each tool's `nudge`
   addons/      optional, off by default (`addons` in config). index.ts: Addons on the tool context.
@@ -68,7 +71,7 @@ src/
                instructionsCommand (`instructions`, `skill`), hint (pre-tool hook, pure parsing)
   config/      zod schema (with descriptions) and loader; `Workspace` = { root, dataDir, config };
                init.ts: `init` (config.json + generated config.schema.json, merge on re-run)
-  utils/       logger, paths, fs, async helpers
+  utils/       logger, paths, fs, async helpers, graph (Tarjan's strongly connected components)
 skills/        agentic-indexer/SKILL.md: recipes for agents (printed path: `agentic-indexer skill`)
 tests/         bun tests mirroring src/. helpers/: tempWorkspace (throwaway workspaces,
                optionally git repos), tempIndex (+ open store, fake extractor, `age()`
@@ -133,6 +136,7 @@ Response conventions:
 - When a name is ambiguous, answer for the best-ranked symbol and list the others; never return an ambiguity error.
 - Linked and unlinked results are labelled differently (`imported` vs `name-only`, text mentions). Never present a name match as a resolved link.
 - Generated code (`generated_patterns`, `src/core/pathClasses.ts`) is indexed and linked like any other code, but ranked after hand-written code (`handWrittenFirst`) and tagged `(generated)` (`describe(tc, symbol)`, `isGenerated(tc, path)`). New tools that list or rank code must do the same.
+- Diagrams are built as a `Diagram` (`src/tools/diagram/model.ts`) and drawn by the shared renderers; never write Mermaid or DOT text in a tool. Machine-readable answers (`json`, `dot`) set `format` on the `ToolOutput`, so `runTool` adds the trust footer without breaking them (a `footer` field, or `//` comments).
 - Every tool has a `nudge`: one line saying what it answers and which habit it replaces ("Instead of grep, …"). `SERVER_INSTRUCTIONS` and `AGENT_INSTRUCTIONS` (`src/server/instructions.ts`) are built from it, so update the nudge whenever you add a tool or change what one is for. Keep the skill (`skills/agentic-indexer/SKILL.md`) in step too: `tests/server/instructions.test.ts` checks that every tool, flag and value it mentions exists.
 - Add-on answers degrade visibly: when a server, provider or the embeddings are unavailable, answer from the index and add a footer note saying why (`LspAnswer`, `SemanticResult`). Never fail the tool.
 

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { defaultRegistry } from 'src/languages'
 import { createToolContext, runTool } from 'src/tools'
 import { changesTool } from 'src/tools/changes'
-import { escapeMermaid, type ChangesJson } from 'src/tools/changesFormat'
+import type { ChangesJson } from 'src/tools/changesFormat'
 import {
   createSampleProject,
   type SampleProject,
@@ -79,7 +79,7 @@ describe('changes', () => {
     expect(lines).toContain('  n2["src/lib/math.test.ts"]:::added')
     expect(lines).toContain('  n3["2 · src/app.ts<br/>~main"]:::modified')
     expect(lines).toContain('  n4["README.md"]:::modified')
-    expect(lines).toContain('  n2 -.->|tests| n1')
+    expect(lines).toContain('  n2 -.->|"tests"| n1')
     expect(lines).toContain('  n3 ==>|"add"| n1')
     expect(lines.at(-1)).toBe('```')
     // Every label is quoted and free of characters that would end it.
@@ -87,10 +87,19 @@ describe('changes', () => {
       expect(label[1]!.replace(/<br\/>/g, '')).not.toMatch(/[<>"]/)
   })
 
-  test('mermaid labels escape quotes, angle brackets and #', () => {
-    expect(escapeMermaid('a "b" <c> #d')).toBe(
-      'a #quot;b#quot; #lt;c#gt; #35;d',
+  test('dot draws the same graph for Graphviz, unfenced', async () => {
+    p = await editedProject()
+    const out = await runTool(changesTool, p.tc, { format: 'dot' })
+    const lines = out.split('\n')
+    expect(lines[0]).toBe('digraph "changes" {')
+    expect(lines.at(-1)).toBe('}')
+    expect(lines).toContain(
+      '  n1 [label="1 · src/lib/math.ts\\n~add", fillcolor="#ddf4ff", color="#0969da", fontcolor="#1f2328"];',
     )
+    expect(lines).toContain('  n2 -> n1 [style=dotted, label="tests"];')
+    expect(lines).toContain('  n3 -> n1 [penwidth=2, label="add"];')
+    expect(out).not.toContain('cluster')
+    expect(out).not.toContain('```')
   })
 
   test('json has the documented shape', async () => {

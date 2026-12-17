@@ -57,6 +57,11 @@ export type ToolOutput = {
   files?: string[]
   /** Extra footer notes (only for degraded or partial answers). */
   notes?: string[]
+  /**
+   * Machine-readable output: the trust footer is added so the text stays valid. JSON (an
+   * object) gets a `footer` field, DOT gets `//` comment lines.
+   */
+  format?: 'json' | 'dot'
 }
 
 type Shape = z.ZodRawShape
@@ -118,9 +123,7 @@ export async function runTool<S extends Shape>(
     ...degradedNotes(tc.ctx, output.files ?? []),
     ...(output.notes ?? []),
   ]
-  const text = footer.length
-    ? `${output.text}\n\n---\n${footer.join('\n')}`
-    : output.text
+  const text = withFooter(output, footer)
   tc.ctx.store.recordToolUsage({
     tool: tool.name,
     calledAt: Date.now(),
@@ -128,6 +131,18 @@ export async function runTool<S extends Shape>(
     responseChars: text.length,
   })
   return text
+}
+
+/** Appends the trust footer in a form that suits the output's format. */
+export function withFooter(output: ToolOutput, footer: string[]): string {
+  if (footer.length === 0) return output.text
+  if (output.format === 'json') {
+    const value = JSON.parse(output.text) as Record<string, unknown>
+    return JSON.stringify({ ...value, footer }, null, 2)
+  }
+  if (output.format === 'dot')
+    return `${output.text}\n${footer.map((line) => `// ${line}`).join('\n')}`
+  return `${output.text}\n\n---\n${footer.join('\n')}`
 }
 
 const RESOLUTION_CONFIGS =

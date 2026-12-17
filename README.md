@@ -171,7 +171,7 @@ Agents often fall back to `grep` and `cat` out of habit, even with the server co
 | `references` | Every usage of a symbol, grouped by confidence: same file, imported, same package, member by name, name only. Also lists the importing files, and `--text-mentions` adds unlinked text mentions. `--precise` compares with the language server. |
 | `graph` | Callers and callees to depth N, or `--mode impact`: the files and tests affected by changing a symbol or file. |
 | `analyze` | Code health: `dead` code (by confidence), `coupling` between files and directories (with cycles), git `hotspots`. |
-| `changes` | What changed since a git revision (default `HEAD`: your uncommitted work), which declarations changed, how the changed files use each other, and an order to read them in. `--format mermaid` draws it; `--format json` is for editors and scripts. |
+| `changes` | What changed since a git revision (default `HEAD`: your uncommitted work), which declarations changed, how the changed files use each other, and an order to read them in. `--format mermaid` draws it, `--format dot` draws it with Graphviz, and `--format json` is for editors and scripts. |
 | `status` | Index health: files by language and status, files that failed to parse, the watcher, add-ons. `--doctor` verifies the index against disk. |
 
 ### Reviewing changes
@@ -205,6 +205,12 @@ flowchart LR
 ```
 
 A thick arrow means the file uses declarations that changed in the other; a thin one means it only imports it.
+
+For a large change set, `--format dot` gives the same graph for [Graphviz](https://graphviz.org), which lays out hundreds of files cleanly. The output is plain DOT, so it pipes straight into `dot`:
+
+```bash
+agentic-indexer changes main --format dot | dot -Tsvg -o changes.svg
+```
 
 Symbols are addressed by **handles**: `path#Name`, or `path#Class.method` for a member. `search`, `outline` and `references` print them, and every tool accepts them. A bare name also works. If it matches several symbols, the tool answers for the best match and lists the others.
 
