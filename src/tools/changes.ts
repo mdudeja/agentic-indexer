@@ -52,6 +52,8 @@ type Input = z.infer<z.ZodObject<typeof input>>
 export const changesTool = defineTool({
   name: 'changes',
   title: 'Review changes',
+  nudge:
+    'what changed since a git revision (default: uncommitted work), which declarations changed, how the changed files use each other, and an order to read them in; format "mermaid" draws it. After a multi-file edit, or to review a branch.',
   description:
     'What changed since a git revision (default HEAD, so uncommitted work), which declarations changed in each file, how the changed files use each other, and an order to read them in: each file before the files that use it, changed tests listed with the file they test, and the tests to run. format "mermaid" draws the same graph. Use after a multi-file edit, or to review a branch or checkpoint.',
   input,

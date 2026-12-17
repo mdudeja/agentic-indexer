@@ -125,6 +125,41 @@ The server tells the agent what each tool is for, so no extra prompting is neede
 
 If your client cannot find the command, use the full path, for example `/home/you/.bun/bin/agentic-indexer`. GUI apps often do not see your shell's `PATH`.
 
+### Help your agent use it
+
+Agents often fall back to `grep` and `cat` out of habit, even with the server connected. Three optional nudges, from most to least effective; the indexer never edits your instruction files or settings itself:
+
+1. **An instruction snippet.** `agentic-indexer instructions` prints a short Markdown block (about 15 lines): one line per tool saying what it replaces, plus the handle format. Paste it into `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`:
+
+   ```bash
+   agentic-indexer instructions >> CLAUDE.md
+   ```
+
+2. **A skill** with step-by-step recipes: orientation, before changing a symbol, tracing behaviour, clean-up, reviewing changes, and what to do when an answer looks wrong. `agentic-indexer skill` prints its path, so you can link it into your agent's skills directory:
+
+   ```bash
+   ln -s "$(agentic-indexer skill)" ~/.claude/skills/agentic-indexer
+   ```
+
+3. **A hook (Claude Code).** `agentic-indexer hint` reads a `PreToolUse` hook payload on stdin. When the agent is about to grep for an identifier, it adds a note pointing at `references` and `search`. It never blocks or approves anything, and says nothing otherwise. In `.claude/settings.json`:
+
+   ```json
+   {
+     "hooks": {
+       "PreToolUse": [
+         {
+           "matcher": "Grep|Bash",
+           "hooks": [{ "type": "command", "command": "agentic-indexer hint" }]
+         }
+       ]
+     }
+   }
+   ```
+
+   Other agents with pre-tool hooks can call the same command, if they send `tool_name` and `tool_input` the same way.
+
+`status` shows how many tool calls the indexer answered in the last 7 days, by tool, so you can see whether the nudges work.
+
 ## Tools
 
 | Tool | What it answers |
@@ -295,6 +330,9 @@ agentic-indexer enrich --summaries --limit 50   # a trial run: at most 50 calls
 | `watch` | Run the watcher in the foreground. |
 | `doctor` | Check the index against the working tree. Exits 1 if a check fails. |
 | `enrich` | Run the add-on jobs once. |
+| `instructions` | Print the snippet for your agent's instruction file. Needs no workspace. |
+| `skill` | Print the path of the bundled agent skill. |
+| `hint` | Pre-tool hook that adds a note when an agent greps for an identifier. Never blocks. |
 | `<tool>` | Any tool from the table above, e.g. `agentic-indexer outline src/`. |
 
 ## How it stays correct

@@ -49,6 +49,8 @@ type Input = z.infer<z.ZodObject<typeof input>>
 export const analyzeTool = defineTool({
   name: 'analyze',
   title: 'Analyse code health',
+  nudge:
+    'dead code (by confidence), coupling between files and directories (with cycles), and git hotspots. For clean-ups and refactor planning.',
   description:
     'Code health from the index: dead (declarations with no linked users, by confidence), coupling (most depended-on files, directory dependencies and cycles), hotspots (files changed most in git history, weighted by size and importers). Use for clean-ups, refactor planning and finding risky code.',
   input,

@@ -7,7 +7,10 @@ import {
   type TempWorkspace,
 } from './helpers/tempWorkspace'
 import { SAMPLE_FILES } from './helpers/sampleProject'
+import { INIT_TIP } from 'src/cli/initCommand'
+import { SKILL_DIR } from 'src/cli/instructionsCommand'
 import { openIndex } from 'src/core/context'
+import { AGENT_INSTRUCTIONS } from 'src/server'
 import { defaultRegistry } from 'src/languages'
 import { createToolContext, runTool, TOOLS } from 'src/tools'
 
@@ -58,6 +61,26 @@ describe('cli', () => {
     expect(bad.stderr.trim()).toBe('Expected a positive integer, got "x".')
   })
 
+  test('instructions, skill and hint need no workspace or init', async () => {
+    ws = await createTempWorkspace({ 'a.md': 'a\n' })
+    const instructions = await cli('instructions', '--cwd', ws.root)
+    expect(instructions.exitCode).toBe(0)
+    expect(instructions.stdout).toBe(AGENT_INSTRUCTIONS)
+    const skill = await cli('skill')
+    expect(skill.stdout.trim()).toBe(SKILL_DIR)
+    expect(await Bun.file(join(SKILL_DIR, 'SKILL.md')).exists()).toBe(true)
+    const proc = Bun.spawn(['bun', ENTRY, 'hint'], {
+      stdin: new TextEncoder().encode(
+        '{"tool_name":"Grep","tool_input":{"pattern":"runTool"}}',
+      ),
+      stdout: 'pipe',
+      cwd: ws.root,
+    })
+    const hint = await new Response(proc.stdout).text()
+    expect(await proc.exited).toBe(0)
+    expect(JSON.parse(hint).hookSpecificOutput.hookEventName).toBe('PreToolUse')
+  })
+
   test('commands refuse to run before init; init writes the config and its schema', async () => {
     ws = await createTempWorkspace({ 'a.md': 'a\n' })
     for (const args of [['index'], ['serve'], ['search', 'x']]) {
@@ -70,6 +93,7 @@ describe('cli', () => {
     expect((await cli('search', '--help')).exitCode).toBe(0)
     const init = await cli('init', '--cwd', ws.root)
     expect(init.stdout).toContain('Created')
+    expect(init.stdout.trim().split('\n').at(-1)).toBe(INIT_TIP)
     const config = await Bun.file(
       join(ws.root, '.agentic/indexer/config.json'),
     ).json()

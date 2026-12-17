@@ -70,6 +70,11 @@ export type ToolDefinition<S extends Shape = Shape> = {
   name: string
   title: string
   description: string
+  /**
+   * One line for the agent instructions (`src/server/instructions.ts`): what the tool answers
+   * and which habit it replaces ("Instead of grep, ..."). Lower-case start, ends with a period.
+   */
+  nudge: string
   input: S
   /** Input field filled by the first positional CLI argument. */
   positional?: keyof S & string

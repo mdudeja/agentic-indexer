@@ -217,6 +217,19 @@ describe('map and status', () => {
 })
 
 describe('runTool', () => {
+  test('status counts recent tool calls by tool', async () => {
+    p = await createSampleProject()
+    const first = await runTool(statusTool, p.tc, {})
+    expect(first).toContain('Tool calls (last 7 days): 0\n')
+    await runTool(searchTool, p.tc, { query: 'add' })
+    await runTool(searchTool, p.tc, { query: 'mul' })
+    await runTool(referencesTool, p.tc, { target: 'add' })
+    const out = await runTool(statusTool, p.tc, {})
+    expect(out).toContain(
+      'Tool calls (last 7 days): 4 (search 2, references 1, status 1)',
+    )
+  })
+
   test('answers reflect edits made since the last call, and usage is recorded', async () => {
     p = await createSampleProject()
     await p.write(

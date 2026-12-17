@@ -43,6 +43,8 @@ type Input = z.infer<z.ZodObject<typeof input>>
 export const graphTool = defineTool({
   name: 'graph',
   title: 'Call graph and impact',
+  nudge:
+    'callers and callees to depth N, or mode "impact" for the files and tests affected by changing a symbol or file. Instead of following calls by hand.',
   description:
     'Callers and callees of a symbol to depth N (links resolved through imports; unresolved and external calls are labelled), or, with mode "impact", the files that depend on the target through imports (transitively) and the tests among them. Use to trace control flow or plan a change.',
   input,

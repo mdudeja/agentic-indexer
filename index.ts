@@ -4,7 +4,9 @@ import { doctorCommand } from 'src/cli/doctor'
 import { enrichCommand } from 'src/cli/enrichCommand'
 import { isUserFacingError, UsageError } from 'src/cli/errors'
 import { indexCommand } from 'src/cli/indexCommand'
+import { hintCommand } from 'src/cli/hint'
 import { initCommand } from 'src/cli/initCommand'
+import { instructionsCommand, skillCommand } from 'src/cli/instructionsCommand'
 import { serveCommand } from 'src/cli/serveCommand'
 import { toolCommand, toolUsage } from 'src/cli/toolCommand'
 import { watchCommand } from 'src/cli/watchCommand'
@@ -26,6 +28,12 @@ Server and index:
   doctor            Check the index against the working tree (exit 1 if a target fails)
   enrich            Run the enabled add-on jobs once: summaries, then embeddings
 
+Help your agent use it (no workspace needed):
+  instructions      Print a Markdown snippet for CLAUDE.md, AGENTS.md or GEMINI.md
+  skill             Print the path of the bundled agent skill (symlink it into your skills)
+  hint              Pre-tool hook: reads the hook JSON on stdin and, for a text search of an
+                    identifier, adds a note about references/search. Never blocks
+
 Tools (same as over MCP; \`agentic-indexer <tool> --help\` lists options):
 ${TOOLS.map((tool) => `  ${tool.name.padEnd(17)} ${tool.title}`).join('\n')}
 
@@ -46,6 +54,13 @@ enrich options:
   --dry-run         Only count what would be sent to the model
   --json            Print the report as JSON`
 
+/** Commands that take no options and read no workspace or config. */
+const STANDALONE_COMMANDS: Record<string, () => number | Promise<number>> = {
+  instructions: instructionsCommand,
+  skill: skillCommand,
+  hint: hintCommand,
+}
+
 /** Dispatches to a command; returns the exit code. */
 async function main(argv: string[]): Promise<number> {
   await loadUserEnv()
@@ -59,6 +74,9 @@ async function main(argv: string[]): Promise<number> {
     console.log(USAGE)
     return command ? 0 : 2
   }
+
+  const standalone = STANDALONE_COMMANDS[command]
+  if (standalone) return standalone()
 
   const tool = TOOLS.find((t) => t.name === command)
   if (tool) {

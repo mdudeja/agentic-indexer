@@ -58,6 +58,8 @@ export type ReferenceGroups = {
 export const referencesTool = defineTool({
   name: 'references',
   title: 'Find references',
+  nudge:
+    'every usage of a symbol grouped by confidence (same file, imported, same package, member by name, name only), the importing files, and unlinked text mentions. Instead of grepping for a name; run it before renaming, changing or deleting a symbol.',
   description:
     'Everything that uses a symbol, grouped by confidence: same file, imported (import bindings resolved to the definition, re-exports followed), same package, member access by name, and same-name-only. Also lists importing files and, separately, unlinked text mentions. Use before changing or deleting a symbol, instead of grepping its name.',
   input,

@@ -54,6 +54,8 @@ type Input = z.infer<z.ZodObject<typeof input>>
 export const searchTool = defineTool({
   name: 'search',
   title: 'Search code',
+  nudge:
+    'symbol names, text or regex over file contents (grouped by file, with the enclosing symbol of each hit), or file paths; mode "semantic" finds declarations by what they do (when embeddings are enabled). Instead of grep, rg or find.',
   description:
     'Find code by text, regex, symbol name or file path. Text and regex search read files on disk (always current), group hits by file and name the enclosing symbol of each hit. Symbol search ranks declarations by relevance and returns handles (`path#Name`) for `read`, `references` and `graph`. Use instead of grep/find.',
   input,

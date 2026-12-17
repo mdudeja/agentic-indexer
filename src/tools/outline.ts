@@ -34,6 +34,8 @@ const input = {
 export const outlineTool = defineTool({
   name: 'outline',
   title: 'Outline files',
+  nudge:
+    'declarations of a file, directory or glob with line ranges, signatures and one-line descriptions. Instead of opening a file to see what is in it.',
   description:
     'Signature skeleton of a file, directory or glob: every declaration with its line range, kind and signature, nested by parent. Use it to understand a file or folder before reading code, instead of opening whole files.',
   input,

@@ -29,6 +29,8 @@ const input = {
 export const statusTool = defineTool({
   name: 'status',
   title: 'Index status',
+  nudge:
+    'index health and add-ons; doctor=true verifies the index against disk. When an answer looks incomplete or wrong.',
   description:
     'Index health: files by status and language, files that could not be (fully) parsed, files still pending, and the watcher. With doctor=true, also verifies the index against disk (recall, stale rows). Use when an answer looks incomplete.',
   input,
@@ -58,6 +60,7 @@ export const statusTool = defineTool({
           : 'none'
       }`,
     ]
+    lines.push(usageLine(tc))
     lines.push('', ...addonLines(tc))
     if (failed.length) {
       lines.push('', `Could not be parsed (${failed.length}), no symbols:`)
@@ -85,6 +88,17 @@ export const statusTool = defineTool({
     return { text: lines.join('\n') }
   },
 })
+
+const USAGE_WINDOW_DAYS = 7
+
+/** `Tool calls (last 7 days): 12 (references 5, search 4, read 3)`, from `tool_usage`. */
+function usageLine(tc: ToolContext): string {
+  const since = Date.now() - USAGE_WINDOW_DAYS * 24 * 60 * 60 * 1000
+  const usage = tc.ctx.store.toolUsageSince(since)
+  const total = usage.reduce((n, u) => n + u.calls, 0)
+  const byTool = usage.map((u) => `${u.tool} ${u.calls}`).join(', ')
+  return `Tool calls (last ${USAGE_WINDOW_DAYS} days): ${total}${total ? ` (${byTool})` : ''}`
+}
 
 /** One line per add-on: off, or what it covers and how its last run ended. */
 function addonLines(tc: ToolContext): string[] {

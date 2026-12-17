@@ -51,7 +51,8 @@ src/
   tools/       tool.ts (ToolDefinition, runTool: freshness, footer, usage), format.ts,
                search, outline, read, references, graph, map, analyze, changes (+ changesFormat:
                order, mermaid, json), status; index.ts lists TOOLS
-  server/      createMcpServer: registers TOOLS over MCP, SERVER_INSTRUCTIONS
+  server/      createMcpServer: registers TOOLS over MCP. instructions.ts: SERVER_INSTRUCTIONS and
+               AGENT_INSTRUCTIONS (the `instructions` snippet), both built from each tool's `nudge`
   addons/      optional, off by default (`addons` in config). index.ts: Addons on the tool context.
                lsp/         LspClient (stdio JSON-RPC, event-driven readiness), LspManager
                             (lazy servers per command, sync with freshness, idle shutdown)
@@ -63,10 +64,12 @@ src/
   watcher/     marks files dirty; one leader per workspace (a row in the store, claimed
                atomically; pid + heartbeat liveness)
   cli/         commands (serve, index, watch, doctor, enrich), toolCommand (any tool from the CLI,
-               flags from its schema), session (watcher + config reload), errors
+               flags from its schema), session (watcher + config reload), errors,
+               instructionsCommand (`instructions`, `skill`), hint (pre-tool hook, pure parsing)
   config/      zod schema (with descriptions) and loader; `Workspace` = { root, dataDir, config };
                init.ts: `init` (config.json + generated config.schema.json, merge on re-run)
   utils/       logger, paths, fs, async helpers
+skills/        agentic-indexer/SKILL.md: recipes for agents (printed path: `agentic-indexer skill`)
 tests/         bun tests mirroring src/. helpers/: tempWorkspace (throwaway workspaces,
                optionally git repos), tempIndex (+ open store, fake extractor, `age()`
                to move mtimes out of the racy window), waiting (EventLog: await hook
@@ -130,7 +133,7 @@ Response conventions:
 - When a name is ambiguous, answer for the best-ranked symbol and list the others; never return an ambiguity error.
 - Linked and unlinked results are labelled differently (`imported` vs `name-only`, text mentions). Never present a name match as a resolved link.
 - Generated code (`generated_patterns`, `src/core/pathClasses.ts`) is indexed and linked like any other code, but ranked after hand-written code (`handWrittenFirst`) and tagged `(generated)` (`describe(tc, symbol)`, `isGenerated(tc, path)`). New tools that list or rank code must do the same.
-- Update `SERVER_INSTRUCTIONS` in `src/server/index.ts` whenever you add a tool or change what one is for.
+- Every tool has a `nudge`: one line saying what it answers and which habit it replaces ("Instead of grep, …"). `SERVER_INSTRUCTIONS` and `AGENT_INSTRUCTIONS` (`src/server/instructions.ts`) are built from it, so update the nudge whenever you add a tool or change what one is for. Keep the skill (`skills/agentic-indexer/SKILL.md`) in step too: `tests/server/instructions.test.ts` checks that every tool, flag and value it mentions exists.
 - Add-on answers degrade visibly: when a server, provider or the embeddings are unavailable, answer from the index and add a footer note saying why (`LspAnswer`, `SemanticResult`). Never fail the tool.
 
 ### Add-ons

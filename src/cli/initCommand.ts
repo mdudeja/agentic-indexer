@@ -1,5 +1,8 @@
 import { initWorkspace } from 'src/config/init'
 
+export const INIT_TIP =
+  'Tip: `agentic-indexer instructions` prints a snippet for your CLAUDE.md/AGENTS.md.'
+
 /** Writes (or refreshes) the workspace config and its JSON Schema, and says what changed. */
 export async function initCommand(options: { cwd: string }): Promise<number> {
   const result = await initWorkspace(options.cwd)
@@ -19,5 +22,6 @@ export async function initCommand(options: { cwd: string }): Promise<number> {
       )
   }
   console.log(`Schema: ${result.schemaPath}`)
+  console.log(INIT_TIP)
   return 0
 }

@@ -66,6 +66,8 @@ export function parseReadTarget(target: string): ReadTarget {
 export const readTool = defineTool({
   name: 'read',
   title: 'Read code',
+  nudge:
+    'numbered lines of one symbol by handle (path#Class.method), a line range (path:10-40) or a file. Instead of cat, head or sed -n.',
   description:
     'Read numbered source lines from disk: a symbol by handle (`path#Class.method`) or name, a line range (`path:10-40`), a line with context (`path:25`), or a whole file. Symbol reads include the doc comment above the declaration. Use instead of cat/sed.',
   input,

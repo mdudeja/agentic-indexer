@@ -30,6 +30,8 @@ const input = {
 export const mapTool = defineTool({
   name: 'map',
   title: 'Map the codebase',
+  nudge:
+    'orientation in an unfamiliar codebase or directory: languages, directories and their roles, entry points, most-used symbols. Instead of ls, find or tree.',
   description:
     'Orientation for an unfamiliar codebase or directory: per-language coverage, directories with their size, languages and likely role, entry points, and the most-referenced exported symbols. Start here, then use outline and read.',
   input,

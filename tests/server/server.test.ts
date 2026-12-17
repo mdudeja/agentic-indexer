@@ -34,16 +34,7 @@ describe('MCP server', () => {
     const c = await connect()
     const { tools } = await c.listTools()
     expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name))
-    for (const name of [
-      'map',
-      'outline',
-      'search',
-      'read',
-      'references',
-      'graph',
-      'analyze',
-      'status',
-    ])
+    for (const { name } of TOOLS)
       expect(SERVER_INSTRUCTIONS).toContain(`- ${name}:`)
     expect(c.getInstructions()).toBe(SERVER_INSTRUCTIONS)
     const search = tools.find((t) => t.name === 'search')!

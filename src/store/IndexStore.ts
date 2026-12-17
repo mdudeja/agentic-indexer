@@ -165,6 +165,15 @@ export class IndexStore {
       .run(usage.tool, usage.calledAt, usage.durationMs, usage.responseChars)
   }
 
+  /** Calls per tool since `since` (epoch ms), most-called first. */
+  toolUsageSince(since: number): { tool: string; calls: number }[] {
+    return this.db
+      .query(
+        'SELECT tool, count(*) AS calls FROM tool_usage WHERE called_at >= ? GROUP BY tool ORDER BY calls DESC, tool',
+      )
+      .all(since) as { tool: string; calls: number }[]
+  }
+
   toolUsageCount(): number {
     return (
       this.db.query('SELECT count(*) AS n FROM tool_usage').get() as {
