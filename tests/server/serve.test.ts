@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { join } from 'node:path'
+import { PROMPTS } from 'src/server/prompts'
 import { TOOLS } from 'src/tools'
 import { SAMPLE_FILES } from '../helpers/sampleProject'
 import {
@@ -39,6 +40,7 @@ describe('serve over stdio', () => {
     await client.connect(transport)
 
     expect((await client.listTools()).tools).toHaveLength(TOOLS.length)
+    expect((await client.listPrompts()).prompts).toHaveLength(PROMPTS.length)
     const first = await client.callTool({
       name: 'references',
       arguments: { target: 'src/lib/math.ts#add' },

@@ -91,12 +91,15 @@ function overview(tc: ToolContext, args: Input): ToolOutput {
   if (inScope.length === 0) return { text: `No indexed files under ${named}.` }
   const directories = scopes.flatMap((scope) => {
     const own = new Set(filterPaths(paths, scope))
-    return directoryLines(
+    const lines = directoryLines(
       tc,
       inScope.filter((f) => own.has(f.path)),
       args.depth,
       scope,
     )
+    // Several paths: one headed section each.
+    if (scopes.length === 1) return lines
+    return [`  ${scope}:`, ...lines.map((line) => `  ${line}`)]
   })
   return {
     text: [

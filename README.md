@@ -123,6 +123,17 @@ The server tells the agent what each tool is for, so no extra prompting is neede
 - reloads `config.json` when you edit it;
 - runs enabled add-ons in the background.
 
+### From the agent's `/` menu
+
+The server also offers four MCP prompts. Clients list them with their slash commands; Claude Code shows them as `/mcp__agentic-indexer__<name>`. Each one runs the tools first and hands the agent their answer as is, with a short request, so a diagram or reading order appears in the conversation exactly as the tool printed it.
+
+| Prompt | Arguments | What you get |
+|---|---|---|
+| `review-changes` | `since` (default `HEAD`), `format` (`order`, `mermaid`, `dot`) | The `changes` reading order, and a walk-through that points out risky or unfinished parts. |
+| `map-diagram` | `path` (comma-separated), `format` (`mermaid`, `dot`), `depth` | The `map` diagram, and a description of the main parts and how they depend on each other. |
+| `explore` | `path` (comma-separated) | The `map` overview, and where to start reading. |
+| `before-change` | `symbol` (required) | `references` and `graph --mode impact` for the symbol, and what to check and test before changing it. |
+
 If your client cannot find the command, use the full path, for example `/home/you/.bun/bin/agentic-indexer`. GUI apps often do not see your shell's `PATH`.
 
 ### Help your agent use it

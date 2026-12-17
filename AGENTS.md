@@ -57,8 +57,9 @@ src/
                diagram/     Diagram model (nodes in priority order, edges, styles) + capDiagram,
                             renderers: mermaid.ts (fenced flowchart), dot.ts (plain Graphviz),
                             render.ts (cap + render + "Not shown" line)
-  server/      createMcpServer: registers TOOLS over MCP. instructions.ts: SERVER_INSTRUCTIONS and
-               AGENT_INSTRUCTIONS (the `instructions` snippet), both built from each tool's `nudge`
+  server/      createMcpServer: registers TOOLS and PROMPTS over MCP. instructions.ts: SERVER_INSTRUCTIONS
+               and AGENT_INSTRUCTIONS (the `instructions` snippet), both built from each tool's `nudge`.
+               prompts.ts: PROMPTS (run tools through runTool, embed the answers, then a request)
   addons/      optional, off by default (`addons` in config). index.ts: Addons on the tool context.
                lsp/         LspClient (stdio JSON-RPC, event-driven readiness), LspManager
                             (lazy servers per command, sync with freshness, idle shutdown)
@@ -140,6 +141,7 @@ Response conventions:
 - Linked and unlinked results are labelled differently (`imported` vs `name-only`, text mentions). Never present a name match as a resolved link.
 - Generated code (`generated_patterns`, `src/core/pathClasses.ts`) is indexed and linked like any other code, but ranked after hand-written code (`handWrittenFirst`) and tagged `(generated)` (`describe(tc, symbol)`, `isGenerated(tc, path)`). New tools that list or rank code must do the same.
 - Diagrams are built as a `Diagram` (`src/tools/diagram/model.ts`) and drawn by the shared renderers; never write Mermaid or DOT text in a tool. Machine-readable answers (`json`, `dot`) set `format` on the `ToolOutput`, so `runTool` adds the trust footer without breaking them (a `footer` field, or `//` comments).
+- MCP prompts (`src/server/prompts.ts`) are fixed tasks for the `/` menu. A prompt runs tools through `runTool` (never the store directly) and returns their answers followed by a short request. Its arguments are strings; pass them to the tools and let the tools' schemas validate them. Write the request as facts and a question, never as instructions that override the user.
 - Every tool has a `nudge`: one line saying what it answers and which habit it replaces ("Instead of grep, …"). `SERVER_INSTRUCTIONS` and `AGENT_INSTRUCTIONS` (`src/server/instructions.ts`) are built from it, so update the nudge whenever you add a tool or change what one is for. Keep the skill (`skills/agentic-indexer/SKILL.md`) in step too: `tests/server/instructions.test.ts` checks that every tool, flag and value it mentions exists.
 - Add-on answers degrade visibly: when a server, provider or the embeddings are unavailable, answer from the index and add a footer note saying why (`LspAnswer`, `SemanticResult`). Never fail the tool.
 
