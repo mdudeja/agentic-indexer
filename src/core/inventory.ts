@@ -2,7 +2,7 @@ import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Workspace } from 'src/config/workspace'
 import { isNotFound } from 'src/utils/fs'
-import { logDebug } from 'src/utils/logger'
+import { gitCheckIgnore, gitListFiles } from './git'
 import { configIgnore, GitignoreTree } from './ignoreRules'
 
 /** A regular file in the workspace that the index should cover. */
@@ -84,60 +84,6 @@ export async function statWorkspaceFile(
   }
 }
 
-/** Lists tracked and untracked-not-ignored files via git, or returns null when `root` is not inside a git work tree or git is unavailable. Paths are relative to `root`. */
-export async function gitListFiles(root: string): Promise<string[] | null> {
-  const result = await runGit(root, [
-    'ls-files',
-    '-co',
-    '--exclude-standard',
-    '-z',
-  ])
-  if (!result || result.exitCode !== 0) return null
-  return [...new Set(splitNul(result.stdout))]
-}
-
-/** Asks git which of `paths` are ignored; returns null outside a git work tree. */
-async function gitCheckIgnore(
-  root: string,
-  paths: string[],
-): Promise<string[] | null> {
-  if (paths.length === 0) return []
-  const result = await runGit(
-    root,
-    ['check-ignore', '--stdin', '-z'],
-    paths.join('\0'),
-  )
-  if (!result) return null
-  // 0: some ignored, 1: none ignored, anything else: not a repo or git failed.
-  if (result.exitCode === 1) return []
-  if (result.exitCode !== 0) return null
-  return splitNul(result.stdout)
-}
-
-/** Runs git in `cwd`; returns null when git cannot be started. */
-async function runGit(
-  cwd: string,
-  args: string[],
-  stdin?: string,
-): Promise<{ stdout: string; exitCode: number } | null> {
-  try {
-    const proc = Bun.spawn(['git', ...args], {
-      cwd,
-      stdin: stdin === undefined ? 'ignore' : new TextEncoder().encode(stdin),
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    const [stdout, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      proc.exited,
-    ])
-    return { stdout, exitCode }
-  } catch (error) {
-    logDebug(`git ${args[0]} unavailable`, error)
-    return null
-  }
-}
-
 /** Walks the directory tree, honouring every `.gitignore` on the way down and pruning ignored directories. Paths are relative to `root`. */
 export async function walkFiles(
   root: string,
@@ -166,10 +112,6 @@ async function walkDir(
     if (!dirent.isFile() || tree.isIgnored(relPath)) continue
     out.push(relPath)
   }
-}
-
-function splitNul(text: string): string[] {
-  return text.split('\0').filter(Boolean)
 }
 
 function byPath(a: FileEntry, b: FileEntry): number {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { join } from 'node:path'
+import { TOOLS } from 'src/tools'
 import { SAMPLE_FILES } from '../helpers/sampleProject'
 import {
   createTempWorkspace,
@@ -37,7 +38,7 @@ describe('serve over stdio', () => {
     client = new Client({ name: 'test', version: '0' })
     await client.connect(transport)
 
-    expect((await client.listTools()).tools).toHaveLength(8)
+    expect((await client.listTools()).tools).toHaveLength(TOOLS.length)
     const first = await client.callTool({
       name: 'references',
       arguments: { target: 'src/lib/math.ts#add' },

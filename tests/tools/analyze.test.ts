@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { runTool } from 'src/tools'
-import { analyzeTool, gitChurn } from 'src/tools/analyze'
+import { gitChurn } from 'src/core/git'
+import { analyzeTool } from 'src/tools/analyze'
 import {
   createSampleProject,
   SAMPLE_FILES,
   type SampleProject,
 } from '../helpers/sampleProject'
-import { createTempWorkspace, git } from '../helpers/tempWorkspace'
+import { commitAll, createTempWorkspace } from '../helpers/tempWorkspace'
 
 const FILES = {
   ...SAMPLE_FILES,
@@ -73,19 +74,7 @@ describe('analyze', () => {
 
   test('hotspots weigh commits by size; outside git there is no history', async () => {
     p = await createSampleProject()
-    const commit = async (message: string) => {
-      await git(p!.root, 'add', '-A')
-      await git(
-        p!.root,
-        '-c',
-        'user.name=t',
-        '-c',
-        'user.email=t@t',
-        'commit',
-        '-qm',
-        message,
-      )
-    }
+    const commit = (message: string) => commitAll(p!.root, message)
     await commit('one')
     await p.write(
       'src/lib/math.ts',

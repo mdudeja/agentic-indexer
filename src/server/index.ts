@@ -14,6 +14,7 @@ Use these tools instead of grep, find, cat or sed:
 - references: every usage of a symbol grouped by confidence (same file, imported, same package, member by name, name only), importing files, and unlinked text mentions. Use before renaming, changing or deleting. precise=true also asks the language server and shows what it confirms or adds.
 - graph: callers and callees to depth N, or mode "impact" for the files and tests affected by changing a symbol or file.
 - analyze: dead code (by confidence), coupling between files and directories (with cycles), and git hotspots.
+- changes: what changed since a git revision (default: uncommitted work), which declarations changed, how the changed files use each other, and an order to read them in; format "mermaid" draws it. Use after a multi-file edit or to review a branch.
 - status: index health and add-ons; status with doctor=true verifies the index against disk.
 
 Symbols are addressed by handles like src/store/db.ts#Repo.save, which search, outline and references print. Lines are 1-based and locations are path:line. When a name matches several symbols, the best match is used and the others are listed; pass a handle to choose.`

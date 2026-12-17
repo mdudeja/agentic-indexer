@@ -28,7 +28,7 @@ Imported by 2 files: index.ts, tests/config/userEnv.test.ts
 
 ## Features
 
-- **Eight tools** for navigation and analysis: `map`, `outline`, `search`, `read`, `references`, `graph`, `analyze`, `status`. The same tools work from the command line.
+- **Nine tools** for navigation, analysis and review: `map`, `outline`, `search`, `read`, `references`, `graph`, `analyze`, `changes`, `status`. The same tools work from the command line.
 - **Resolved links, labelled by confidence.** Usages are linked through imports and re-exports to the actual definition. Matches by name alone are shown separately, and never presented as links.
 - **Always current.** Files are re-checked on every query, and a background watcher keeps large workspaces fast. Several agents can share one workspace safely.
 - **First-class support** for TypeScript, JavaScript (with JSX/TSX), Python, Go and Rust. Basic support for 22 more languages, and text search for every file.
@@ -136,7 +136,40 @@ If your client cannot find the command, use the full path, for example `/home/yo
 | `references` | Every usage of a symbol, grouped by confidence: same file, imported, same package, member by name, name only. Also lists the importing files, and `--text-mentions` adds unlinked text mentions. `--precise` compares with the language server. |
 | `graph` | Callers and callees to depth N, or `--mode impact`: the files and tests affected by changing a symbol or file. |
 | `analyze` | Code health: `dead` code (by confidence), `coupling` between files and directories (with cycles), git `hotspots`. |
+| `changes` | What changed since a git revision (default `HEAD`: your uncommitted work), which declarations changed, how the changed files use each other, and an order to read them in. `--format mermaid` draws it; `--format json` is for editors and scripts. |
 | `status` | Index health: files by language and status, files that failed to parse, the watcher, add-ons. `--doctor` verifies the index against disk. |
+
+### Reviewing changes
+
+After an agent edits many files, `changes` tells you where to start reading. It compares the working tree with a revision (`HEAD` by default; untracked files count as added), and orders the changed files so that each comes before the files that use it. Files that use each other form one step. A changed test is listed with the file it tests, and the answer ends with the tests to run.
+
+```
+$ agentic-indexer changes
+Changes since HEAD (a1b2c3d): 4 files (3 connected, 1 other, 0 removed). Start at 1; each file is followed by what uses it.
+1. src/lib/math.ts  M  ~add (signature)   ← used by 2
+     test: src/lib/math.test.ts  A  (no declaration changes)
+2. src/app.ts  M  ~main   ← uses 1
+
+Other (no link to another changed file):
+  README.md  M  (no declaration changes)
+
+Tests to run: src/app.test.ts, src/lib/math.test.ts
+```
+
+`+` marks an added declaration, `-` a removed one and `~` a changed one. Pass any revision to review more than the working tree: `changes main` for a branch, or a checkpoint's commit id. `--direction entry-first` starts from the files that use the others. `--format mermaid` draws the same graph with the same numbers, for a PR description:
+
+```mermaid
+flowchart LR
+  n1["1 · src/lib/math.ts<br/>~add"]:::modified
+  n2["src/lib/math.test.ts"]:::added
+  n3["2 · src/app.ts<br/>~main"]:::modified
+  n2 -.->|tests| n1
+  n3 ==>|"add"| n1
+  classDef added fill:#dafbe1,stroke:#1a7f37,color:#1f2328
+  classDef modified fill:#ddf4ff,stroke:#0969da,color:#1f2328
+```
+
+A thick arrow means the file uses declarations that changed in the other; a thin one means it only imports it.
 
 Symbols are addressed by **handles**: `path#Name`, or `path#Class.method` for a member. `search`, `outline` and `references` print them, and every tool accepts them. A bare name also works. If it matches several symbols, the tool answers for the best match and lists the others.
 

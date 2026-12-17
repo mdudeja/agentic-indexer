@@ -47,3 +47,18 @@ export async function git(cwd: string, ...args: string[]): Promise<void> {
     )
   }
 }
+
+/** Stages everything and commits it, with a throwaway identity. */
+export async function commitAll(cwd: string, message: string): Promise<void> {
+  await git(cwd, 'add', '-A')
+  await git(
+    cwd,
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@t',
+    'commit',
+    '-qm',
+    message,
+  )
+}

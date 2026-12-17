@@ -7,6 +7,7 @@ import {
   isTestPath,
 } from 'src/core/pathClasses'
 import type { SymbolRow } from 'src/store/schema'
+import { gitChurn } from 'src/core/git'
 import { searchText, type TextHit } from 'src/core/textSearch'
 import { loc, moreLine } from './format'
 import { filterPaths } from './search'
@@ -326,30 +327,4 @@ async function hotspots(tc: ToolContext, args: Input): Promise<ToolOutput> {
 function importingFiles(tc: ToolContext, path: string): number {
   return new Set(tc.resolver.importersOfFile(path).map((row) => row.filePath))
     .size
-}
-
-/** Commits per path within the window, or null outside git. */
-export async function gitChurn(
-  root: string,
-  since: string,
-): Promise<Map<string, number> | null> {
-  const proc = Bun.spawn(
-    [
-      'git',
-      'log',
-      `--since=${since}`,
-      '--no-renames',
-      '--name-only',
-      '--format=%x00',
-    ],
-    { cwd: root, stdout: 'pipe', stderr: 'ignore' },
-  )
-  const output = await new Response(proc.stdout).text()
-  if ((await proc.exited) !== 0) return null
-  const counts = new Map<string, number>()
-  for (const commit of output.split('\0')) {
-    for (const path of new Set(commit.split('\n').filter(Boolean)))
-      counts.set(path, (counts.get(path) ?? 0) + 1)
-  }
-  return counts
 }

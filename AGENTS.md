@@ -25,6 +25,8 @@ Every change must keep these true. If a change needs to break one, discuss it fi
 index.ts       CLI entry; every tool is also a CLI command
 src/
   core/        inventory.ts   list files (git ls-files, ignore rules, binary/size filter)
+               git.ts         git plumbing: runGit, ls-files, check-ignore, churn, changedFiles
+                              (diff + untracked since a revision), readBlobs (cat-file --batch)
                ignoreRules.ts gitignore semantics shared by the walk, watcher and path checks
                context.ts     IndexContext = { ws, store, extractor, serial }; openIndex()
                extractor.ts   Extractor interface (implemented by the pack registry)
@@ -34,6 +36,9 @@ src/
                resolve.ts     query-time resolution: symbols, imports, usages, call graph
                pathClasses.ts generated / test / entry-point paths from config globs
                textSearch.ts  live text/regex search on disk (ripgrep or in-process)
+               changes/       for the `changes` tool: fileChanges (old blob → in-memory extract →
+                              symbolDiff), changeGraph (edges between changed files, tests to run),
+                              readingOrder (pure: Tarjan, topological order, test attachment)
                doctor/        index correctness checks (the regression gate):
                               IndexReader interface, regex oracles, checks
   languages/   index.ts (pack lists, defaultRegistry), registry.ts (PackRegistry = Extractor),
@@ -44,7 +49,8 @@ src/
   store/       table.ts (table helper), schema.ts, fts.ts, IndexStore.ts (file-scoped writes,
                read queries, dirty marks, watcher leadership)
   tools/       tool.ts (ToolDefinition, runTool: freshness, footer, usage), format.ts,
-               search, outline, read, references, graph, map, analyze, status; index.ts lists TOOLS
+               search, outline, read, references, graph, map, analyze, changes (+ changesFormat:
+               order, mermaid, json), status; index.ts lists TOOLS
   server/      createMcpServer: registers TOOLS over MCP, SERVER_INSTRUCTIONS
   addons/      optional, off by default (`addons` in config). index.ts: Addons on the tool context.
                lsp/         LspClient (stdio JSON-RPC, event-driven readiness), LspManager
