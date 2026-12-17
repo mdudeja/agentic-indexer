@@ -195,6 +195,51 @@ export type LspConfig = z.infer<typeof LspSchema>
 export type SummariesConfig = z.infer<typeof SummariesSchema>
 export type EmbeddingsConfig = z.infer<typeof EmbeddingsSchema>
 
+/**
+ * Directory roles for `map`: role → directory names that signal it. The first role whose
+ * list holds a directory's own name (its last path segment) wins.
+ */
+export const DEFAULT_DIRECTORY_ROLES: Record<string, string[]> = {
+  tests: ['__tests__', 'test', 'tests', 'spec', 'e2e'],
+  docs: ['doc', 'docs', 'documentation'],
+  scripts: ['script', 'scripts', 'tools', 'bin'],
+  generated: ['generated', 'gen', '__generated__'],
+  migrations: ['migration', 'migrations'],
+  UI: [
+    'component',
+    'components',
+    'ui',
+    'view',
+    'views',
+    'page',
+    'pages',
+    'screen',
+    'screens',
+  ],
+  API: [
+    'api',
+    'route',
+    'routes',
+    'handler',
+    'handlers',
+    'controller',
+    'controllers',
+    'httpapi',
+  ],
+  'data model': ['model', 'models', 'schema', 'schemas', 'types', 'entities'],
+  'shared code': [
+    'util',
+    'utils',
+    'lib',
+    'helper',
+    'helpers',
+    'common',
+    'shared',
+  ],
+  config: ['config', 'configs', 'settings'],
+  'entry points': ['cmd'],
+}
+
 /** Default size limit for indexed files. Larger files are recorded as skipped. */
 export const DEFAULT_MAX_FILE_BYTES = 1024 * 1024
 
@@ -238,6 +283,12 @@ export const ConfigSchema = z
       .default(['**/index.*', '**/main.*', '**/app.*', '**/lib.rs'])
       .describe(
         'Globs for entry points (map; their exports are not reported as dead code)',
+      ),
+    directory_roles: z
+      .record(z.string(), z.array(z.string()))
+      .default(DEFAULT_DIRECTORY_ROLES)
+      .describe(
+        'Roles that map shows for directories: role → directory names that signal it (matched against the last path segment, exactly). The first matching role wins. Replaces the defaults as a whole',
       ),
     generated_patterns: z
       .array(z.string())

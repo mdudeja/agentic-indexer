@@ -5,7 +5,7 @@ import type { ToolDefinition } from 'src/tools/tool'
 import { UsageError } from './errors'
 import { openWorkspaceIndex } from './openContext'
 
-type FieldKind = 'string' | 'number' | 'boolean' | 'enum' | 'other'
+type FieldKind = 'string' | 'number' | 'boolean' | 'enum' | 'array' | 'other'
 
 /** The underlying type of a field, looking through `.optional()` and `.default()`. */
 export function fieldKind(schema: z.ZodType): FieldKind {
@@ -23,7 +23,7 @@ export function fieldKind(schema: z.ZodType): FieldKind {
       current = def.innerType as typeof current
       continue
     }
-    if (['string', 'number', 'boolean', 'enum'].includes(def.type))
+    if (['string', 'number', 'boolean', 'enum', 'array'].includes(def.type))
       return def.type as FieldKind
     return 'other'
   }
@@ -35,21 +35,26 @@ export function flagName(field: string): string {
 }
 
 /**
- * Turns CLI arguments into a tool's input: the first positional fills `tool.positional`,
- * every field is also accepted as `--kebab-case` (booleans as bare flags, `--no-x` to unset).
+ * Turns CLI arguments into a tool's input: the first positional fills `tool.positional` (every
+ * positional, when that field is an array), every field is also accepted as `--kebab-case`
+ * (booleans as bare flags, `--no-x` to unset; array fields can be repeated).
  */
 export function parseToolArgs(
   tool: ToolDefinition,
   argv: string[],
 ): { cwd?: string; input: Record<string, unknown> } {
   const fields = Object.entries(tool.input)
-  const options: Record<string, { type: 'string' | 'boolean' }> = {
+  const options: Record<
+    string,
+    { type: 'string' | 'boolean'; multiple?: boolean }
+  > = {
     cwd: { type: 'string' },
   }
   for (const [field, schema] of fields) {
     const kind = fieldKind(schema as z.ZodType)
     options[flagName(field)] = {
       type: kind === 'boolean' ? 'boolean' : 'string',
+      ...(kind === 'array' ? { multiple: true } : {}),
     }
     if (kind === 'boolean')
       options[`no-${flagName(field)}`] = { type: 'boolean' }
@@ -69,16 +74,26 @@ export function parseToolArgs(
     if (value === undefined) continue
     input[field] = kind === 'number' ? toNumber(field, value as string) : value
   }
-  if (positionals.length > 1)
+  if (positionals.length === 0)
+    return { cwd: values.cwd as string | undefined, input }
+  if (!tool.positional)
+    throw new UsageError(`${tool.name} takes no positional argument`)
+  if (positionalIsArray(tool)) {
+    const flagged = (input[tool.positional] as string[] | undefined) ?? []
+    input[tool.positional] = [...positionals, ...flagged]
+  } else if (positionals.length > 1) {
     throw new UsageError(
       `${tool.name} takes one positional argument, got ${positionals.length}`,
     )
-  if (positionals[0] !== undefined) {
-    if (!tool.positional)
-      throw new UsageError(`${tool.name} takes no positional argument`)
+  } else {
     input[tool.positional] = positionals[0]
   }
   return { cwd: values.cwd as string | undefined, input }
+}
+
+function positionalIsArray(tool: ToolDefinition): boolean {
+  const schema = tool.positional ? tool.input[tool.positional] : undefined
+  return schema !== undefined && fieldKind(schema as z.ZodType) === 'array'
 }
 
 function toNumber(field: string, value: string): number {
@@ -110,7 +125,7 @@ export async function toolCommand(
 /** One line per flag of a tool, for `--help`. */
 export function toolUsage(tool: ToolDefinition): string {
   const lines = [
-    `Usage: agentic-indexer ${tool.name}${tool.positional ? ` <${tool.positional}>` : ''} [options]`,
+    `Usage: agentic-indexer ${tool.name}${tool.positional ? ` <${tool.positional}${positionalIsArray(tool) ? '...' : ''}>` : ''} [options]`,
     '',
     tool.description,
     '',

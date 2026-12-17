@@ -17,6 +17,8 @@ export function renderDot(diagram: Diagram): string {
   const lines = [
     `digraph ${quote(diagram.name)} {`,
     `  rankdir=${diagram.direction};`,
+    // The newer ranking copes with many edges between clusters ("trouble in init_rank").
+    '  newrank=true;',
     '  node [shape=box, style="rounded,filled", fillcolor="#ffffff", fontname="Helvetica", fontsize=11];',
     '  edge [fontname="Helvetica", fontsize=10, color="#57606a"];',
   ]

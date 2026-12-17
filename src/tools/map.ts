@@ -1,71 +1,121 @@
 import { z } from 'zod'
 import {
+  directoryRole,
   isEntryPointPath,
   isGeneratedPath,
-  isTestPath,
 } from 'src/core/pathClasses'
 import { handleOf } from 'src/core/resolve'
 import type { FileRow } from 'src/store/schema'
 import { filterPaths } from './search'
-import { defineTool, type ToolContext } from './tool'
+import { mapDiagram } from './mapDiagram'
+import { defineTool, type ToolContext, type ToolOutput } from './tool'
 
 const input = {
-  path: z.string().optional().describe('Only map this directory'),
+  path: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Only map these directories (paths or globs); several are combined',
+    ),
+  format: z
+    .enum(['text', 'mermaid', 'dot', 'json'])
+    .default('text')
+    .describe(
+      'text: the overview. mermaid: a diagram of how directories (or files) depend on each other through imports, for sharing. dot: the same graph for Graphviz (`| dot -Tsvg`), for large scopes. json: the graph, untruncated',
+    ),
   depth: z
     .number()
     .int()
     .min(1)
     .max(4)
     .default(2)
-    .describe('Directory levels to list'),
+    .describe(
+      'Directory levels below each path: listed (text), or where directories are grouped (diagrams)',
+    ),
+  grain: z
+    .enum(['auto', 'directory', 'file'])
+    .default('auto')
+    .describe(
+      'Diagrams: one node per directory or per file; auto draws files when the scope has at most 30 code files',
+    ),
   top: z
     .number()
     .int()
     .positive()
     .max(100)
     .default(15)
-    .describe('How many most-used symbols to list'),
+    .describe('How many most-used symbols to list (text)'),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .max(2000)
+    .optional()
+    .describe('Diagrams: maximum nodes drawn; default 40, or 500 for dot'),
+  min_imports: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'Diagrams: only draw links with at least this many imports. By default the weakest links are left out when there are more than 3 per node; links between directories that import each other are always drawn',
+    ),
 }
+
+type Input = z.infer<z.ZodObject<typeof input>>
 
 export const mapTool = defineTool({
   name: 'map',
   title: 'Map the codebase',
   nudge:
-    'orientation in an unfamiliar codebase or directory: languages, directories and their roles, entry points, most-used symbols. Instead of ls, find or tree.',
+    'orientation in an unfamiliar codebase or directory: languages, directories and their roles, entry points, most-used symbols; format "mermaid" or "dot" draws how directories depend on each other. Instead of ls, find or tree.',
   description:
-    'Orientation for an unfamiliar codebase or directory: per-language coverage, directories with their size, languages and likely role, entry points, and the most-referenced exported symbols. Start here, then use outline and read.',
+    'Orientation for an unfamiliar codebase or one or more directories: per-language coverage, directories with their size, languages and likely role, entry points, and the most-referenced exported symbols. format "mermaid" or "dot" draws how the directories (or, for small scopes, the files) depend on each other through imports, with their neighbours outside the scope and directories that import each other marked. Start here, then use outline and read.',
   input,
+  positional: 'path',
   freshness: () => 'repo',
-  run: async (tc, args) => {
-    const files = tc.ctx.store.listFiles()
-    const scoped = new Set(
-      filterPaths(
-        files.map((f) => f.path),
-        args.path,
-      ),
-    )
-    const inScope = files.filter((f) => scoped.has(f.path))
-    if (inScope.length === 0)
-      return { text: `No indexed files under ${JSON.stringify(args.path)}.` }
-    return {
-      text: [
-        `${inScope.length} files${args.path ? ` under ${args.path}` : ''}`,
-        '',
-        'Languages:',
-        ...languageLines(inScope),
-        '',
-        'Directories:',
-        ...directoryLines(tc, inScope, args.depth, args.path),
-        '',
-        'Entry points:',
-        ...entryPointLines(tc, inScope),
-        '',
-        `Most referenced exported symbols (references to the name from the same language; generated code last):`,
-        ...topSymbolLines(tc, scoped, args.top),
-      ].join('\n'),
-    }
-  },
+  run: async (tc, args) =>
+    args.format === 'text'
+      ? overview(tc, args)
+      : mapDiagram(tc, { ...args, format: args.format }),
 })
+
+/** The text overview: languages, directories, entry points, most-used symbols. */
+function overview(tc: ToolContext, args: Input): ToolOutput {
+  const files = tc.ctx.store.listFiles()
+  const paths = files.map((f) => f.path)
+  const scopes = args.path?.length ? args.path : [undefined]
+  const scoped = new Set(scopes.flatMap((scope) => filterPaths(paths, scope)))
+  const inScope = files.filter((f) => scoped.has(f.path))
+  const named = args.path?.length ? args.path.join(', ') : null
+  if (inScope.length === 0) return { text: `No indexed files under ${named}.` }
+  const directories = scopes.flatMap((scope) => {
+    const own = new Set(filterPaths(paths, scope))
+    return directoryLines(
+      tc,
+      inScope.filter((f) => own.has(f.path)),
+      args.depth,
+      scope,
+    )
+  })
+  return {
+    text: [
+      `${inScope.length} files${named ? ` under ${named}` : ''}`,
+      '',
+      'Languages:',
+      ...languageLines(inScope),
+      '',
+      'Directories:',
+      ...directories,
+      '',
+      'Entry points:',
+      ...entryPointLines(tc, inScope),
+      '',
+      `Most referenced exported symbols (references to the name from the same language; generated code last):`,
+      ...topSymbolLines(tc, scoped, args.top),
+    ].join('\n'),
+  }
+}
 
 function languageLines(files: FileRow[]): string[] {
   const byLanguage = new Map<string, Map<string, number>>()
@@ -128,7 +178,11 @@ function directoryLines(
         (n, f) => n + (symbolsPerFile.get(f.path) ?? 0),
         0,
       )
-      const role = roleOf(tc, dir, dirFiles)
+      const role = directoryRole(
+        tc.ctx.ws.config,
+        dir,
+        dirFiles.map((f) => f.path),
+      )
       return `${'  '.repeat(level)}${dir}/  ${dirFiles.length} files, ${symbols} symbols${languages}${role ? `  [${role}]` : ''}`
     })
 }
@@ -139,29 +193,6 @@ function topLanguages(files: FileRow[]): string {
     if (f.language) counts.set(f.language, (counts.get(f.language) ?? 0) + 1)
   const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
   return top.length ? `, ${top.map(([l]) => l).join('/')}` : ''
-}
-
-const ROLE_NAMES: [RegExp, string][] = [
-  [/(^|\/)(__tests__|tests?|spec|e2e)$/, 'tests'],
-  [/(^|\/)(docs?|documentation)$/, 'docs'],
-  [/(^|\/)(scripts?|tools|bin)$/, 'scripts'],
-  [/(^|\/)(generated|gen|__generated__)$/, 'generated'],
-  [/(^|\/)(migrations?)$/, 'migrations'],
-  [/(^|\/)(components?|ui|views?|pages?|screens?)$/, 'UI'],
-  [/(^|\/)(api|routes?|handlers?|controllers?|httpapi)$/, 'API'],
-  [/(^|\/)(models?|schemas?|types|entities)$/, 'data model'],
-  [/(^|\/)(utils?|lib|helpers?|common|shared)$/, 'shared code'],
-  [/(^|\/)(config|configs|settings)$/, 'config'],
-  [/(^|\/)(cmd)$/, 'entry points'],
-]
-
-/** A role guess from the directory name, or from its files being mostly tests. */
-function roleOf(tc: ToolContext, dir: string, files: FileRow[]): string | null {
-  for (const [pattern, role] of ROLE_NAMES) if (pattern.test(dir)) return role
-  const testFiles = files.filter((f) =>
-    isTestPath(tc.ctx.ws.config, f.path),
-  ).length
-  return testFiles > files.length / 2 ? 'mostly tests' : null
 }
 
 function entryPointLines(tc: ToolContext, files: FileRow[]): string[] {

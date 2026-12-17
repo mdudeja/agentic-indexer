@@ -36,7 +36,8 @@ src/
                resolve.ts     query-time resolution: symbols, imports, usages, call graph
                pathClasses.ts generated / test / entry-point paths from config globs
                textSearch.ts  live text/regex search on disk (ripgrep or in-process)
-               dependencies.ts resolved file → file/package imports; directory grouping
+               dependencies.ts resolved file → file/package imports; directory grouping;
+                              groupGraph (pure: nodes/edges for a scope, used by map diagrams)
                changes/       for the `changes` tool: fileChanges (old blob → in-memory extract →
                               symbolDiff), changeGraph (edges between changed files, tests to run),
                               readingOrder (pure: Tarjan, topological order, test attachment)
@@ -51,9 +52,11 @@ src/
                read queries, dirty marks, watcher leadership)
   tools/       tool.ts (ToolDefinition, runTool: freshness, footer, usage), format.ts,
                search, outline, read, references, graph, map, analyze, changes (+ changesFormat:
-               order, diagram, json), status; index.ts lists TOOLS
+               order, diagram, json), mapDiagram (map --format mermaid/dot/json), status;
+               index.ts lists TOOLS
                diagram/     Diagram model (nodes in priority order, edges, styles) + capDiagram,
-                            renderers: mermaid.ts (fenced flowchart), dot.ts (plain Graphviz)
+                            renderers: mermaid.ts (fenced flowchart), dot.ts (plain Graphviz),
+                            render.ts (cap + render + "Not shown" line)
   server/      createMcpServer: registers TOOLS over MCP. instructions.ts: SERVER_INSTRUCTIONS and
                AGENT_INSTRUCTIONS (the `instructions` snippet), both built from each tool's `nudge`
   addons/      optional, off by default (`addons` in config). index.ts: Addons on the tool context.
@@ -67,7 +70,7 @@ src/
   watcher/     marks files dirty; one leader per workspace (a row in the store, claimed
                atomically; pid + heartbeat liveness)
   cli/         commands (serve, index, watch, doctor, enrich), toolCommand (any tool from the CLI,
-               flags from its schema), session (watcher + config reload), errors,
+               flags from its schema; array fields are repeatable flags and take all positionals), session (watcher + config reload), errors,
                instructionsCommand (`instructions`, `skill`), hint (pre-tool hook, pure parsing)
   config/      zod schema (with descriptions) and loader; `Workspace` = { root, dataDir, config };
                init.ts: `init` (config.json + generated config.schema.json, merge on re-run)

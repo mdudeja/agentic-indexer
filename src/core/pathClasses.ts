@@ -48,3 +48,16 @@ export function handWrittenFirst<T>(
   )
   return [...handWritten, ...generated]
 }
+
+/** A role guess for a directory from its name (`directory_roles`), or from its files being mostly tests; null when unclear. */
+export function directoryRole(
+  config: Config,
+  dir: string,
+  paths: string[],
+): string | null {
+  const name = dir.split('/').at(-1) ?? ''
+  for (const [role, names] of Object.entries(config.directory_roles))
+    if (names.includes(name)) return role
+  const tests = paths.filter((path) => isTestPath(config, path)).length
+  return tests > paths.length / 2 ? 'mostly tests' : null
+}

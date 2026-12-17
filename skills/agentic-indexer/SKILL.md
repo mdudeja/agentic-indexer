@@ -15,7 +15,7 @@ Symbols are addressed by **handles**: `path#Name`, or `path#Class.method` for a 
 
 ### 1. Orientation in an unfamiliar codebase
 
-1. `map`: languages, directories and their roles, entry points, most-used symbols. Narrow it with `map --path src/core`.
+1. `map`: languages, directories and their roles, entry points, most-used symbols. Narrow it with `map --path src/core`. For a person who wants a picture, `map --format mermaid` draws how the directories depend on each other. `map --format json` outputs the information in JSON format for programmatic consumption. `map --format dot` outputs the information in Graphviz DOT format which is suitable for larger diagrams.
 2. `outline <dir>` on the directory that matters, with `--docs` for one-line descriptions.
 3. `read path#Symbol` for the declarations you need. Read symbols, not whole files.
 

@@ -53,13 +53,13 @@ describe('skill', async () => {
   })
 })
 
-/** True when the tool has the flag and, if a literal value follows, the field accepts it. */
+/** True when the tool has the flag and, if a literal value follows, the field accepts it (as a number, or as one item of a repeatable flag). */
 function accepts(tool: ToolDefinition, flag: string, value?: string): boolean {
   const field = Object.keys(tool.input).find((f) => flagName(f) === flag)
   if (!field) return false
   if (!value || value.startsWith('-') || value.startsWith('<')) return true
   const schema = tool.input[field] as z.ZodType
-  return (
-    schema.safeParse(value).success || schema.safeParse(Number(value)).success
+  return [value, Number(value), [value]].some(
+    (v) => schema.safeParse(v).success,
   )
 }

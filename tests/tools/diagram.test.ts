@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { escapeDot, renderDot } from 'src/tools/diagram/dot'
 import { escapeMermaid, renderMermaid } from 'src/tools/diagram/mermaid'
-import { capDiagram, type Diagram } from 'src/tools/diagram/model'
+import { capDiagram, pruneEdges, type Diagram } from 'src/tools/diagram/model'
 import { withFooter } from 'src/tools/tool'
 
 const SMALL: Diagram = {
@@ -72,7 +72,7 @@ describe('dot', () => {
   test('nodes take their last styled class; edges their weight and class', () => {
     const lines = renderDot(SMALL).split('\n')
     expect(lines[0]).toBe('digraph "deps" {')
-    expect(lines[1]).toBe('  rankdir=LR;')
+    expect(lines.slice(1, 3)).toEqual(['  rankdir=LR;', '  newrank=true;'])
     expect(lines).toContain(
       '  n1 [label="src/a.ts\\n2 files", fillcolor="#fff", color="#000", fontcolor="#111"];',
     )
@@ -109,6 +109,50 @@ describe('capDiagram', () => {
     ])
     expect(notShown).toBe('Not shown: 1 files (c); raise "limit".')
     expect(capDiagram(SMALL, 3, 'files', 'x').notShown).toBeNull()
+  })
+})
+
+describe('pruneEdges', () => {
+  const nodes = ['a', 'b', 'c'].map((key) => ({ key, label: key, classes: [] }))
+  const link = (
+    from: string,
+    to: string,
+    strength?: number,
+    pinned = false,
+  ) => ({ from, to, weight: 'weak' as const, strength, pinned })
+  const diagram: Diagram = {
+    ...SMALL,
+    nodes,
+    edges: [
+      link('a', 'b', 5),
+      link('b', 'c', 3),
+      link('c', 'a', 1),
+      link('a', 'c', 1),
+      link('b', 'a', 1, true),
+      link('c', 'b'),
+    ],
+  }
+  const describe = (n: number, k: number) => `${n} below ${k}`
+
+  test('keeps the strongest links within the budget; pinned and unweighted ones stay', () => {
+    const { diagram: kept, notShown } = pruneEdges(diagram, {
+      perNode: 1,
+      describe,
+    })
+    expect(kept.edges.map((e) => `${e.from}>${e.to}`)).toEqual([
+      'a>b',
+      'b>c',
+      'b>a',
+      'c>b',
+    ])
+    expect(notShown).toBe('2 below 3')
+  })
+
+  test('an explicit threshold wins; nothing cut means no line', () => {
+    expect(
+      pruneEdges(diagram, { perNode: 1, minStrength: 5, describe }).notShown,
+    ).toBe('3 below 5')
+    expect(pruneEdges(diagram, { perNode: 10, describe }).notShown).toBeNull()
   })
 })
 

@@ -23,6 +23,10 @@ export type DiagramEdge = {
   weight: EdgeWeight
   label?: string
   classes?: string[]
+  /** How much the edge matters (e.g. an import count); edges without one are never pruned. */
+  strength?: number
+  /** Never pruned (e.g. edges that carry a marking). */
+  pinned?: boolean
 }
 
 export type DiagramStyle = {
@@ -87,4 +91,51 @@ export function groupsOf(diagram: Diagram): Map<string, DiagramNode[]> | null {
 /** `n1`, `n2`, … in node order. */
 export function nodeIds(diagram: Diagram): Map<string, string> {
   return new Map(diagram.nodes.map((n, i) => [n.key, `n${i + 1}`]))
+}
+
+/** How `pruneEdges` decides which weak edges to leave out, and how to name them. */
+export type EdgePruning = {
+  /** Edge budget per drawn node when `minStrength` is not given. */
+  perNode: number
+  /** Explicit threshold: keep edges at least this strong. */
+  minStrength?: number
+  /** `Not shown` text for `count` edges weaker than `threshold`. */
+  describe: (count: number, threshold: number) => string
+}
+
+/**
+ * Leaves out the weakest edges: those below `minStrength`, or, without one, below the
+ * smallest threshold that keeps the prunable edges within `perNode` × nodes. Pinned edges
+ * and edges without a strength always stay.
+ */
+export function pruneEdges(
+  diagram: Diagram,
+  pruning: EdgePruning,
+): { diagram: Diagram; notShown: string | null } {
+  const prunable = diagram.edges.filter(
+    (e) => e.strength !== undefined && !e.pinned,
+  )
+  const budget = Math.ceil(pruning.perNode * diagram.nodes.length)
+  const threshold =
+    pruning.minStrength ??
+    lowestThreshold(
+      prunable.map((e) => e.strength!),
+      budget,
+    )
+  const dropped = prunable.filter((e) => e.strength! < threshold)
+  if (dropped.length === 0) return { diagram, notShown: null }
+  const gone = new Set(dropped)
+  return {
+    diagram: { ...diagram, edges: diagram.edges.filter((e) => !gone.has(e)) },
+    notShown: pruning.describe(dropped.length, threshold),
+  }
+}
+
+/** The smallest threshold at which at most `budget` strengths reach it (the largest one when none does). */
+function lowestThreshold(strengths: number[], budget: number): number {
+  const distinct = [...new Set(strengths)].sort((a, b) => a - b)
+  for (const threshold of distinct)
+    if (strengths.filter((s) => s >= threshold).length <= budget)
+      return threshold
+  return distinct.at(-1) ?? 0
 }

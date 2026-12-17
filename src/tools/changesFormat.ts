@@ -8,15 +8,13 @@ import type {
 import type { SymbolChange } from 'src/core/changes/symbolDiff'
 import type { ChangeStatus } from 'src/core/git'
 import { handleOf } from 'src/core/resolve'
-import { renderDot } from './diagram/dot'
-import { renderMermaid } from './diagram/mermaid'
-import {
-  capDiagram,
-  type Diagram,
-  type DiagramEdge,
-  type DiagramNode,
-  type DiagramStyle,
+import type {
+  Diagram,
+  DiagramEdge,
+  DiagramNode,
+  DiagramStyle,
 } from './diagram/model'
+import { renderCappedDiagram } from './diagram/render'
 import { moreLine, take } from './format'
 
 /** Everything the `changes` renderers need: one analysis, shown three ways. */
@@ -190,15 +188,13 @@ export function renderChangesDiagram(
   format: 'mermaid' | 'dot',
   limit: number,
 ): string {
-  const { diagram, notShown } = capDiagram(
+  return renderCappedDiagram(
     changesDiagram(report),
+    format,
     limit,
     'files',
     MORE_HINT,
   )
-  const text = format === 'dot' ? renderDot(diagram) : renderMermaid(diagram)
-  if (!notShown) return text
-  return format === 'dot' ? `${text}\n// ${notShown}` : `${text}\n${notShown}`
 }
 
 export function changesDiagram(report: ChangeReport): Diagram {

@@ -164,7 +164,7 @@ Agents often fall back to `grep` and `cat` out of habit, even with the server co
 
 | Tool | What it answers |
 |---|---|
-| `map` | Orientation: languages, directories and their likely role, entry points, the most-used symbols. Start here in an unfamiliar codebase. |
+| `map` | Orientation: languages, directories and their likely role, entry points, the most-used symbols. Start here in an unfamiliar codebase. `--format mermaid` or `--format dot` draws how the directories depend on each other. |
 | `outline` | Every declaration in a file, directory or glob, with line ranges and signatures. `--docs` adds the first line of each doc comment, or a generated summary. |
 | `search` | Text or regex over files on disk, grouped by file with the enclosing symbol of each hit. Also symbol names, file paths, and (with embeddings) `--mode semantic`, which finds code from a description of what it does. |
 | `read` | Numbered source lines: a symbol (`path#Class.method`), a range (`path:10-40`), a line with context (`path:25`) or a whole file. `--precise` adds the type from the language server. |
@@ -173,6 +173,18 @@ Agents often fall back to `grep` and `cat` out of habit, even with the server co
 | `analyze` | Code health: `dead` code (by confidence), `coupling` between files and directories (with cycles), git `hotspots`. |
 | `changes` | What changed since a git revision (default `HEAD`: your uncommitted work), which declarations changed, how the changed files use each other, and an order to read them in. `--format mermaid` draws it, `--format dot` draws it with Graphviz, and `--format json` is for editors and scripts. |
 | `status` | Index health: files by language and status, files that failed to parse, the watcher, add-ons. `--doctor` verifies the index against disk. |
+
+### Drawing the codebase
+
+`map --format mermaid` draws how the code depends on itself: directories linked by the imports between them, each labelled with its size and likely role. Links between two directories that import each other are red: the same cycles `analyze --mode coupling` reports. Pass one or more paths to zoom in. Neighbours outside those paths are shown dashed, so you can still see what the zoomed part connects to. `--depth` sets how deep directories are split. Small scopes (30 code files or fewer) are drawn file by file; `--grain` overrides that.
+
+```bash
+agentic-indexer map --format mermaid --depth 1            # the whole repository
+agentic-indexer map src/core src/tools --format mermaid   # two directories and their neighbours
+agentic-indexer map --format dot --depth 2 | dot -Tsvg -o map.svg
+```
+
+Mermaid diagrams are capped at 40 nodes. When there are more than three links per node, the weakest are left out (`--min-imports` picks the threshold yourself). Either way, the answer says what was left out. For bigger views use `--format dot` and [Graphviz](https://graphviz.org), or `--format json` for your own tools.
 
 ### Reviewing changes
 
@@ -239,6 +251,7 @@ Run `init` again after updating Agentic Indexer. It keeps your values, adds new 
 | `test_file_patterns` | `**/*.test.*`, `tests/**`, `*_test.go`, … | Test files, for impact analysis and `map`. |
 | `entry_point_patterns` | `**/index.*`, `**/main.*`, … | Entry points. `analyze` does not report their exports as dead code. |
 | `generated_patterns` | `**/generated/**`, `*.pb.go`, … | Generated code, ranked last and tagged. |
+| `directory_roles` | `tests`, `docs`, `UI`, `API`, `shared code`, … | The roles `map` shows for directories: each role lists the directory names that signal it (`"shared code": ["lib", "utils", …]`). The first match wins. Your list replaces the defaults as a whole, so edit the one `init` wrote. |
 | `debug_logs` | `false` | Write debug logs to `logs/indexer.log` in the data directory. |
 | `addons` | all off | See [Add-ons](#add-ons). |
 
